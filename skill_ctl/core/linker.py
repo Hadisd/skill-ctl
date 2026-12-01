@@ -150,7 +150,13 @@ def prune_lockfile(project: Path, removed_names: set[str]) -> int:
 def prune_empty_dirs(path: Path, stop: Path) -> Optional[Path]:
     """Delete empty parents below *stop*, returning the outermost deleted path."""
     removed = None
-    while path != stop and stop in path.parents and path.is_dir() and not any(path.iterdir()):
+    while (
+        path != stop
+        and stop in path.parents
+        and not path.is_symlink()
+        and path.is_dir()
+        and not any(path.iterdir())
+    ):
         path.rmdir()
         removed = path
         path = path.parent
@@ -191,6 +197,19 @@ class LinkResult:
     copies: set[str]
 
 
+def skill_destination_is_safe(project: Path, relative_dir: str, name: str) -> bool:
+    """Check the project boundary while allowing the leaf itself to be a symlink."""
+    try:
+        root = project.resolve()
+        normalized = Path(os.path.normpath(root / relative_dir / name))
+        parent = (project / relative_dir / name).parent.resolve()
+        return (
+            normalized != root and normalized.is_relative_to(root) and parent.is_relative_to(root)
+        )
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
 def apply_skills(
     project: Path,
     skills: dict[str, Path],
@@ -206,12 +225,10 @@ def apply_skills(
     placed: set[str] = set()
     copies: set[str] = set()
     copied = copy
-    project_root = project.resolve()
     for name, source in sorted(skills.items()):
         installed = False
         for relative_dir in target_dirs:
-            norm_dest = Path(os.path.normpath(os.path.join(project_root, relative_dir, name)))
-            if not norm_dest.is_relative_to(project_root):
+            if not skill_destination_is_safe(project, relative_dir, name):
                 kept.append(f"{relative_dir}/{name}")
                 continue
             destination = project / relative_dir / name

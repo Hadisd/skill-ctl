@@ -530,10 +530,6 @@ def format_number(value: object) -> str:
     return str(count) if count else "-"
 
 
-def format_installs(value: object) -> str:
-    return format_number(value)
-
-
 def format_metric(installs: object, stars: object) -> str:
     try:
         s_count = int(stars or 0)
@@ -1002,10 +998,6 @@ def preview_command() -> str:
     )
 
 
-def github_source(source: str) -> Optional[str]:
-    return parse_github_repo(source)
-
-
 def _fetch_raw_github_file(
     repo: str, path: str, branch: str = "main", timeout: float = 3.5
 ) -> Optional[str]:
@@ -1067,7 +1059,7 @@ def _fetch_candidates_parallel(
 
 
 def frontmatter(source: str, skill_name: str, branch: str = "main", timeout: float = 2.0) -> dict:
-    repo = github_source(source)
+    repo = parse_github_repo(source)
     if not repo:
         return {}
 
@@ -1135,7 +1127,7 @@ def details(skill: dict) -> dict:
     """Collect the information worth reading before install."""
     name = str(skill.get("name", ""))
     source = str(skill.get("source") or skill.get("id", ""))
-    repo = parse_github_repo(source) or github_source(source)
+    repo = parse_github_repo(source)
     remote = skill.get("remote", "skills.sh")
 
     def fetch_repo_info() -> tuple[Optional[int], Optional[str]]:

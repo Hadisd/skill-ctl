@@ -142,10 +142,6 @@ THEME_ALIASES: dict[str, str] = {
 DEFAULT_THEME = "default"
 
 
-def theme_names() -> list[str]:
-    return list(THEMES)
-
-
 def canonical_theme_name(name: Optional[str]) -> str:
     """Normalize aliases and casing for a theme name without checking NO_COLOR."""
     if not name:

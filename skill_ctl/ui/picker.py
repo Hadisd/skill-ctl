@@ -33,7 +33,6 @@ PICK_DESC_LIMIT = 160
 PICK_NAME_WIDTH = 22
 PICK_LOCATION_WIDTH = 12
 PICK_UPDATED_WIDTH = 10
-PICK_DESC_WIDTH = 38
 
 # Keys worth knowing, spelled out rather than left to be discovered.
 DEFAULT_HEADER = (
@@ -74,17 +73,32 @@ def preview_command() -> str:
 _METADATA_CACHE: Optional[dict] = None
 _METADATA_CACHE_DIRTY = False
 METADATA_CACHE_FILE = BASE_DIR / ".metadata_cache.json"
+MAX_METADATA_CACHE_ENTRIES = 5000
+MAX_METADATA_CACHE_BYTES = 8 * 1024 * 1024
+
+
+def _prune_metadata_cache(cache: dict) -> bool:
+    before = len(cache)
+    for path in list(cache):
+        if not isinstance(cache[path], dict) or not Path(path).is_file():
+            del cache[path]
+    while len(cache) > MAX_METADATA_CACHE_ENTRIES:
+        del cache[next(iter(cache))]
+    return len(cache) != before
 
 
 def _load_metadata_cache() -> dict:
-    global _METADATA_CACHE
+    global _METADATA_CACHE, _METADATA_CACHE_DIRTY
     if _METADATA_CACHE is not None:
         return _METADATA_CACHE
     if METADATA_CACHE_FILE.is_file():
         try:
-            data = json.loads(METADATA_CACHE_FILE.read_text(encoding="utf-8"))
+            with METADATA_CACHE_FILE.open("rb") as source:
+                raw = source.read(MAX_METADATA_CACHE_BYTES + 1)
+            data = json.loads(raw) if len(raw) <= MAX_METADATA_CACHE_BYTES else None
             if isinstance(data, dict):
                 _METADATA_CACHE = data
+                _METADATA_CACHE_DIRTY = _prune_metadata_cache(data)
                 return _METADATA_CACHE
         except Exception:
             pass
@@ -97,9 +111,15 @@ def _save_metadata_cache() -> None:
     if not _METADATA_CACHE_DIRTY or _METADATA_CACHE is None:
         return
     try:
-        BASE_DIR.mkdir(parents=True, exist_ok=True)
+        _prune_metadata_cache(_METADATA_CACHE)
+        serialized = json.dumps(_METADATA_CACHE, separators=(",", ":"))
+        while len(serialized) > MAX_METADATA_CACHE_BYTES:
+            for path in list(_METADATA_CACHE)[: max(1, len(_METADATA_CACHE) // 2)]:
+                del _METADATA_CACHE[path]
+            serialized = json.dumps(_METADATA_CACHE, separators=(",", ":"))
+        METADATA_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
         temp_file = METADATA_CACHE_FILE.with_suffix(".tmp")
-        temp_file.write_text(json.dumps(_METADATA_CACHE, separators=(",", ":")), encoding="utf-8")
+        temp_file.write_text(serialized, encoding="utf-8")
         temp_file.replace(METADATA_CACHE_FILE)
         _METADATA_CACHE_DIRTY = False
     except OSError:
@@ -113,7 +133,8 @@ def parse_skill_meta(skill_dir: Path) -> tuple[str, str, Optional[float | str]]:
     """Parse name, description, and optional updated date from a skill's SKILL.md frontmatter."""
     name, description, updated_at = skill_dir.name, "", None
     try:
-        text = (skill_dir / "SKILL.md").read_text(encoding="utf-8", errors="replace")[:8000]
+        with (skill_dir / "SKILL.md").open("r", encoding="utf-8", errors="replace") as source:
+            text = source.read(8000)
     except OSError:
         return name, description, updated_at
     if not text.startswith("---"):
@@ -203,6 +224,8 @@ def skill_meta(skill_dir: Path) -> tuple[str, str, Optional[float | str]]:
         "description": description,
         "updated_at": updated_at,
     }
+    while len(cache) > MAX_METADATA_CACHE_ENTRIES:
+        del cache[next(iter(cache))]
     _METADATA_CACHE_DIRTY = True
     return name, description, updated_at
 

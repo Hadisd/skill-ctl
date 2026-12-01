@@ -904,9 +904,10 @@ def test_doctor_global_scope(sandbox):
     assert not (dangling.is_symlink() or dangling.exists())
 
 
-def test_theme_resolution_and_aliases():
+def test_theme_resolution_and_aliases(monkeypatch):
     from skill_ctl.theme import build_theme, is_valid_theme, resolve_theme_name
 
+    monkeypatch.delenv("NO_COLOR", raising=False)
     assert resolve_theme_name("catppuccin-mocha") == "catppuccin-mocha"
     assert resolve_theme_name("catppuccin") == "catppuccin"
     assert resolve_theme_name("catpuccin") == "catppuccin-mocha"

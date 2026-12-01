@@ -52,6 +52,7 @@ from skill_ctl.linker import (
     prune_empty_dirs,
     prune_lockfile,
     rename_preset_directory,
+    skill_destination_is_safe,
     skill_kinds,
 )
 from skill_ctl.picker import DEFAULT_HEADER, pick, preview_markdown_command, rows_for, wants_picker
@@ -97,7 +98,6 @@ def ensure_preset_dir(preset_name: str = "default") -> Path:
     return p
 
 
-ARCHIVE_FORMAT = 1
 HISTORY_FILE = ".skctl.json"
 LEGACY_HISTORY_FILE = ".skctl-history.json"
 
@@ -389,7 +389,9 @@ def preview_apply(
         for rel_dir in dest_rel_dirs:
             destination = target_project / rel_dir / skill_name
             label = f"{rel_dir}/{skill_name}"
-            if destination.is_symlink():
+            if not skill_destination_is_safe(target_project, rel_dir, skill_name):
+                console.print(f"  Would skip {label}: escapes project boundary.")
+            elif destination.is_symlink():
                 console.print(f"  Would replace link {label} with {verb}")
             elif destination.exists():
                 if not (force or label in owned):
@@ -1486,7 +1488,12 @@ def link_skills(
     result = apply_skills(target_project, skills, dest_rel_dirs, use_copy, force, owned)
     for path in result.kept:
         prefix = "~/" if is_home else ""
-        print_warn(f"Kept existing {prefix}{path} (not a link; --force replaces it)")
+        if not skill_destination_is_safe(
+            target_project, Path(path).parent.as_posix(), Path(path).name
+        ):
+            print_warn(f"Skipped {prefix}{path}: escapes project boundary.")
+        else:
+            print_warn(f"Kept existing {prefix}{path} (not a link; --force replaces it)")
     verb = "Copied" if result.copied else "Linked"
     dest_labels = [f"~/{d}" for d in dest_rel_dirs] if is_home else dest_rel_dirs
     print_success(
@@ -1766,7 +1773,6 @@ def unapply_one(
             and links_into_preset(path, PRESETS_DIR)
         )
 
-    project_root = target_project.resolve()
     from rich.progress import track
 
     for skill_name in track(
@@ -1778,9 +1784,9 @@ def unapply_one(
     ):
         gone = []
         for rel_dir in target_dirs:
-            norm_target = Path(os.path.normpath(os.path.join(project_root, rel_dir, skill_name)))
-            if not norm_target.is_relative_to(project_root):
+            if not skill_destination_is_safe(target_project, rel_dir, skill_name):
                 print_warn(f"Skipping {rel_dir}/{skill_name}: escapes project boundary.")
+                skipped += 1
                 continue
             target = target_project / rel_dir / skill_name
             if not (target.is_symlink() or target.exists()):
@@ -1868,45 +1874,6 @@ def unapply_one(
     print_header(f"Unapplied preset '{target_preset}' ({removed} removed, {skipped} skipped).")
 
 
-def _show_preset(name: str) -> None:
-    from rich import box
-    from rich.table import Table
-
-    p = preset_path(name)
-    if not p.exists():
-        print_error(f"Preset '{name}' does not exist.")
-        sys.exit(1)
-
-    skills = sorted(get_preset_skills(p))
-    print_header(f"Preset '{name}'")
-    console.print(f"  Location: {p}")
-    console.print(f"  Skills: {len(skills)}")
-    console.print(f"  {', '.join(skills) if skills else '[dim](none)[/dim]'}")
-
-    table = Table(title="Applied projects", box=box.ROUNDED, header_style="header")
-    table.add_column("Project")
-    table.add_column("Skills", justify="right")
-    table.add_column("Mode")
-    table.add_column("Targets")
-    rows = [
-        (path, entry)
-        for path, presets_data in load_applied().items()
-        for preset_name, entry in presets_data.items()
-        if preset_name == name
-    ]
-    if not rows:
-        console.print("[dim]Not applied to any recorded project.[/dim]")
-        return
-    for path, entry in sorted(rows):
-        table.add_row(
-            path,
-            str(len(entry.get("skills", []))),
-            str(entry.get("mode", "symlink")),
-            ", ".join(entry.get("targets", [])) or "-",
-        )
-    console.print(table)
-
-
 def browse_presets(preset_dirs: list[Path]) -> tuple[Optional[str], list[str]]:
     """Browse presets and return an fzf action plus the selected names."""
     config = load_config()
@@ -1985,17 +1952,6 @@ def browse_presets(preset_dirs: list[Path]) -> tuple[Optional[str], list[str]]:
             selected.pop(0)
         names = [preset_dirs[int(row.split("\t", 1)[0]) - 1].name for row in selected]
         return action, names
-
-
-def _print_preset_summaries(names: list[str]) -> None:
-    for name in names:
-        preset_dir = preset_path(name)
-        skills = sorted(get_preset_skills(preset_dir))
-        console.print(
-            f"[header]{name}[/header] [dim]{len(skills)} skills · {len(projects_using(name))} applied projects[/dim]"
-        )
-        console.print(f"  [path]{preset_dir}[/path]")
-        console.print(f"  {', '.join(skills) if skills else '[dim](none)[/dim]'}")
 
 
 def presets(

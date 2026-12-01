@@ -237,8 +237,19 @@ def import_github_presets(
             )
             sys.exit(1)
         source_root = clone / "presets"
+        if source_root.is_symlink() or not source_root.resolve().is_relative_to(clone.resolve()):
+            print_error(
+                "The repository's presets directory must not be a symlink or leave the clone."
+            )
+            sys.exit(1)
         available = (
-            sorted(path for path in source_root.iterdir() if path.is_dir())
+            sorted(
+                path
+                for path in source_root.iterdir()
+                if not path.is_symlink()
+                and path.is_dir()
+                and path.resolve().is_relative_to(source_root.resolve())
+            )
             if source_root.is_dir()
             else []
         )

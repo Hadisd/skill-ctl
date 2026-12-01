@@ -72,8 +72,10 @@ def safe_extract_preset(archive_path: Path, destination: Path) -> dict:
                 manifest = json.loads(raw_manifest)
             except ValueError as error:
                 raise ValueError("missing or invalid manifest.json") from error
-            if manifest.get("format") != ARCHIVE_FORMAT or not isinstance(
-                manifest.get("preset"), str
+            if (
+                not isinstance(manifest, dict)
+                or manifest.get("format") != ARCHIVE_FORMAT
+                or not isinstance(manifest.get("preset"), str)
             ):
                 raise ValueError("unsupported preset archive")
             members = archive.infolist()
@@ -160,7 +162,11 @@ def replace_directory_atomically(staged: Path, target: Path) -> None:
 
 
 def file_digest(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    digest = hashlib.sha256()
+    with path.open("rb") as source:
+        for chunk in iter(lambda: source.read(65536), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def preset_files(root: Path) -> set[Path]:
@@ -192,6 +198,8 @@ def copy_preset(source: Path, target: Path) -> list[Path]:
     target would turn that secret into a plain file in the preset (and in the
     next backup push). Returns the skipped symlinks, relative to *source*.
     """
+    if source.is_symlink():
+        raise ValueError("preset root must not be a symlink")
     skipped = preset_symlinks(source)
     shutil.copytree(
         source,

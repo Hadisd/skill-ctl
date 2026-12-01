@@ -29,9 +29,6 @@ SELECT_INTERACTIVELY = "?"
 # every preset at once. Not a name any directory can have, so it cannot collide.
 ALL_PRESETS = "\x00all-presets"
 
-# Shown in the skill column of the picker for the row that means "all of it".
-WHOLE_PRESET = "(whole preset)"
-
 DEFAULT_PREVIEW_WINDOW = "right,50%,wrap,border-left,<80(down,45%,wrap,border-top)"
 PREVIEW_TOGGLE_BIND = "ctrl-/:toggle-preview,alt-/:toggle-preview"
 

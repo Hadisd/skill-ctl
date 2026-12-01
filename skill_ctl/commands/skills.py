@@ -58,7 +58,7 @@ def add(
         typer.Option(
             "--agent",
             "-a",
-            help="Target agent (e.g. universal, claude-code, cursor, or '*' for all).",
+            help="Target agent for project/global installs; presets always use shared storage.",
         ),
     ] = None,
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Skip confirmation prompts.")] = False,
@@ -66,7 +66,10 @@ def add(
         bool, typer.Option("--copy", "-c", help="Copy files instead of symlinking.")
     ] = False,
     all_skills: Annotated[
-        bool, typer.Option("--all", help="Shorthand for --skill '*' --agent '*' -y.")
+        bool,
+        typer.Option(
+            "--all", help="Install all skills; project/global installs also target all agents."
+        ),
     ] = False,
     full_depth: Annotated[
         bool, typer.Option("--full-depth", help="Search all subdirectories for SKILL.md.")
@@ -146,10 +149,10 @@ def add(
         except Exception:
             pass
 
-    if not agent and not config.get("default_agents"):
-        if preset:
-            resolved_agents = ["universal"]
-        elif global_install:
+    if preset:
+        resolved_agents = ["universal"]
+    elif not agent and not config.get("default_agents"):
+        if global_install:
             resolved_agents = get_detected_global_agents()
         else:
             target_path = Path(project).expanduser().resolve() if project else Path.cwd()
@@ -192,7 +195,10 @@ def add(
     if copy:
         npx_args.append("--copy")
     if all_skills:
-        npx_args.append("--all")
+        if preset:
+            npx_args.extend(["--skill", "*"])
+        else:
+            npx_args.append("--all")
     if full_depth:
         npx_args.append("--full-depth")
     if json_output:

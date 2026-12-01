@@ -82,6 +82,31 @@ def test_push_is_idempotent(tmp_path, remote):
     assert "Nothing changed" in res.stdout
 
 
+def test_backup_removes_duplicate_agent_views_and_restores_shared_skills(tmp_path, remote):
+    import shutil
+
+    first = make_home(tmp_path, "first")
+    preset = Path(first["HOME"]) / ".skill-ctl/presets/demo"
+    canonical = preset / ".agents/skills/tdd"
+    duplicate = preset / ".claude/skills/tdd"
+    shutil.copytree(canonical, duplicate)
+    result = skctl(first, "backup", "push", "--repo", remote)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert not (preset / ".claude").exists()
+    files = subprocess.run(
+        ["git", "-C", str(preset.parent.parent), "ls-files"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert "presets/demo/.agents/skills/tdd/SKILL.md" in files
+    assert ".claude" not in files
+    second = make_home(tmp_path, "second", with_preset=False)
+    restored = skctl(second, "backup", "pull", "--repo", remote, "-y")
+    assert restored.returncode == 0, restored.stdout + restored.stderr
+    assert (Path(second["HOME"]) / ".skill-ctl/presets/demo/.agents/skills/tdd/SKILL.md").is_file()
+
+
 def test_status_reports_uncommitted_and_missing_repo(tmp_path, remote):
     env = make_home(tmp_path, "home1")
     res = skctl(env, "backup", "status")

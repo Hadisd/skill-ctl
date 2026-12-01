@@ -410,7 +410,18 @@ def get_search_remotes(config: Optional[dict] = None) -> list[dict]:
     cfg = config or load_config()
     remotes = cfg.get("search_remotes")
     if isinstance(remotes, list) and remotes:
-        return [r for r in remotes if isinstance(r, dict) and r.get("enabled", True)]
+        builtins = {"skills.sh": "https://skills.sh", "skillsmp": "https://skillsmp.com"}
+        selected = []
+        for remote in remotes:
+            if isinstance(remote, str):
+                name = remote.strip().lower()
+                if name not in builtins:
+                    warnings.warn(f"Unknown search remote: {remote!r}", RuntimeWarning)
+                    continue
+                remote = {"name": name, "url": builtins[name], "enabled": True}
+            if isinstance(remote, dict) and remote.get("enabled", True):
+                selected.append(remote)
+        return selected
     return [
         {"name": "skills.sh", "url": "https://skills.sh", "enabled": True},
     ]

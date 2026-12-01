@@ -112,7 +112,7 @@ skctl add vercel-labs/agent-skills --skill web-design-guidelines -y --preset fro
 skctl add --preset frontend          # choose from installed skills
 ```
 
-A bare `--preset` uses `default_preset` from `~/.skill-ctl/config.yaml`. Flags such as `-y` and `--agent` pass through to `npx skills`.
+A bare `--preset` uses `default_preset` from `~/.skill-ctl/config.yaml`. Preset installs always use shared storage; `--agent` selects agents for direct project/global installs or when applying a preset.
 
 Apply skills to a project or globally:
 
@@ -203,6 +203,13 @@ Each preset is a `skills.sh` workspace under `~/.skill-ctl/presets/`:
     ├── skills-lock.json
     └── .agents/skills/
 ```
+
+Preset installs use the shared `.agents/skills` folder. Choose Claude, Cursor, or
+another agent when applying the preset with `skctl apply <name> --agent <agent>`.
+Successful installs and updates, and backup commits, remove redundant agent links
+and exact copies from preset storage. Unique files, different skill versions, and
+legacy paths still referenced by recorded projects stay intact. Reapply those
+projects with `skctl apply --resync` before removing their legacy paths.
 
 Clone a preset to make an independent starting point, or combine several
 presets into one flat skill bundle. Combining keeps the first selected version

@@ -9,6 +9,21 @@ from pathlib import Path
 from typing import Optional, Union
 
 from skill_ctl.core.config import load_config
+from skill_ctl.core.constants import PRESETS_DIR
+
+
+def _compact_preset(cwd: Optional[str], code: int, args: list[str]) -> None:
+    if code or not args or args[0] not in ("add", "update"):
+        return
+    directory = Path(cwd) if cwd else Path.cwd()
+    if directory.resolve().parent != PRESETS_DIR.resolve():
+        return
+    from skill_ctl.core.storage import remove_redundant_agent_folders
+
+    try:
+        remove_redundant_agent_folders([directory])
+    except OSError as error:
+        warnings.warn(f"Could not remove redundant preset folders: {error}", RuntimeWarning)
 
 
 def get_detected_global_agents() -> list[str]:
@@ -131,6 +146,9 @@ def run_npx_skills(
                     sys.stdout.flush()
                 lines.append(line)
         code = proc.wait()
+        _compact_preset(cwd, code, cmd_args)
         return code, "".join(lines)
 
-    return subprocess.run(base + cmd_args, cwd=cwd, env=env).returncode
+    code = subprocess.run(base + cmd_args, cwd=cwd, env=env).returncode
+    _compact_preset(cwd, code, cmd_args)
+    return code

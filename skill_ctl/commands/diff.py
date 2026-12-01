@@ -10,6 +10,7 @@ from typing import Annotated, Optional
 import typer
 from rich.syntax import Syntax
 
+from skill_ctl.archive import file_digest
 from skill_ctl.config import load_config, valid_preset_name
 from skill_ctl.constants import PRESETS_DIR
 from skill_ctl.registry import presets_for
@@ -30,6 +31,7 @@ def diff_directories(
     target_dir: Path,
     source_label: str = "source",
     target_label: str = "target",
+    include_patch: bool = False,
 ) -> dict:
     """Compare contents of two directories recursively."""
 
@@ -37,12 +39,13 @@ def diff_directories(
         res = {}
         if not d.is_dir():
             return res
-        for root, _, files in os.walk(d):
+        for root, dirs, files in os.walk(d):
+            dirs[:] = [name for name in dirs if name != ".git"]
             for f in files:
                 full = Path(root) / f
                 try:
                     rel = full.relative_to(d).as_posix()
-                    if not rel.startswith(".git"):
+                    if f != ".git":
                         res[rel] = full
                 except (OSError, ValueError):
                     pass
@@ -60,15 +63,13 @@ def diff_directories(
         f_src = src_map[rel]
         f_tgt = tgt_map[rel]
         try:
-            b_src = f_src.read_bytes()
-            b_tgt = f_tgt.read_bytes()
+            if file_digest(f_src) == file_digest(f_tgt):
+                continue
+            with f_src.open("rb") as source, f_tgt.open("rb") as target:
+                is_binary = b"\0" in source.read(1024) or b"\0" in target.read(1024)
         except OSError:
             continue
 
-        if b_src == b_tgt:
-            continue
-
-        is_binary = (b"\0" in b_src[:1024]) or (b"\0" in b_tgt[:1024])
         if is_binary:
             modified.append(
                 {
@@ -80,21 +81,31 @@ def diff_directories(
                 }
             )
         else:
-            s_lines = b_src.decode("utf-8", errors="replace").splitlines(keepends=True)
-            t_lines = b_tgt.decode("utf-8", errors="replace").splitlines(keepends=True)
-            diff_lines = list(
-                difflib.unified_diff(
-                    s_lines,
-                    t_lines,
-                    fromfile=f"{source_label}/{rel}",
-                    tofile=f"{target_label}/{rel}",
+            try:
+                with f_src.open("r", encoding="utf-8", errors="replace", newline="") as source:
+                    s_lines = source.readlines()
+                with f_tgt.open("r", encoding="utf-8", errors="replace", newline="") as target:
+                    t_lines = target.readlines()
+            except OSError:
+                continue
+            added_cnt = deleted_cnt = 0
+            for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(
+                None, s_lines, t_lines
+            ).get_opcodes():
+                if tag != "equal":
+                    added_cnt += j2 - j1
+                    deleted_cnt += i2 - i1
+            diff_lines = (
+                list(
+                    difflib.unified_diff(
+                        s_lines,
+                        t_lines,
+                        fromfile=f"{source_label}/{rel}",
+                        tofile=f"{target_label}/{rel}",
+                    )
                 )
-            )
-            added_cnt = sum(
-                1 for line in diff_lines if line.startswith("+") and not line.startswith("+++")
-            )
-            deleted_cnt = sum(
-                1 for line in diff_lines if line.startswith("-") and not line.startswith("---")
+                if include_patch
+                else []
             )
             modified.append(
                 {
@@ -152,6 +163,7 @@ def diff_presets(
                 s2[s_name],
                 source_label=f"{preset1_name}/{s_name}",
                 target_label=f"{preset2_name}/{s_name}",
+                include_patch=patch or json_output,
             )
             if not diff_res["identical"]:
                 has_diff = True
@@ -299,6 +311,7 @@ def diff_cmd(
                     tgt_path,
                     source_label=f"preset:{preset_name}/{s_name}",
                     target_label=f"project:{s_name}",
+                    include_patch=patch or json_output,
                 )
                 if not diff_res["identical"]:
                     has_diff = True

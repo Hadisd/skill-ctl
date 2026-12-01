@@ -14,7 +14,7 @@ from typing import Annotated, Literal, Optional
 
 import typer
 
-from skill_ctl.archive import copy_skill_tree, link_escapes
+from skill_ctl.archive import copy_skill_tree, file_digest, link_escapes
 from skill_ctl.config import ensure_config, load_config
 from skill_ctl.constants import BASE_DIR
 from skill_ctl.linker import links_into_preset, prune_empty_dirs, prune_lockfile
@@ -112,15 +112,6 @@ def collect_local_global_skills_by_dir(
     return by_dir
 
 
-def collect_local_global_skills(config: Optional[dict] = None) -> dict[str, Path]:
-    """Return deduplicated standalone global skills keyed by skill name."""
-    skills: dict[str, Path] = {}
-    for dir_skills in collect_local_global_skills_by_dir(config).values():
-        for name, path in dir_skills.items():
-            skills.setdefault(name, path)
-    return skills
-
-
 def backed_up_global_skills_by_dir() -> dict[str, dict[str, Path]]:
     """Return global skills currently staged in ~/.skill-ctl/global grouped by relative agent dir."""
     global_root = BASE_DIR / "global"
@@ -134,15 +125,6 @@ def backed_up_global_skills_by_dir() -> dict[str, dict[str, Path]]:
         rel_dir = skill_dir.parent.relative_to(global_root).as_posix()
         by_dir.setdefault(rel_dir, {})[skill_dir.name] = skill_dir
     return by_dir
-
-
-def backed_up_global_skills() -> dict[str, Path]:
-    """Return deduplicated global skills staged in ~/.skill-ctl/global."""
-    skills: dict[str, Path] = {}
-    for dir_skills in backed_up_global_skills_by_dir().values():
-        for name, path in dir_skills.items():
-            skills.setdefault(name, path)
-    return skills
 
 
 def backed_up_global_entries() -> set[tuple[str, str]]:
@@ -163,9 +145,16 @@ def _dir_digest(root: Path) -> str:
         rel = path.relative_to(root)
         if any(part in ignored or part.endswith(".pyc") for part in rel.parts):
             continue
-        if path.is_file() and not link_escapes(path, resolved_root):
+        if link_escapes(path, resolved_root):
+            continue
+        if path.is_symlink():
+            digest.update(rel.as_posix().encode("utf-8"))
+            digest.update(b"\0symlink\0")
+            digest.update(os.fsencode(os.readlink(path)))
+            digest.update(b"\0")
+        elif path.is_file():
             try:
-                content_digest = hashlib.sha256(path.read_bytes()).digest()
+                content_digest = bytes.fromhex(file_digest(path))
             except OSError:
                 continue
             digest.update(rel.as_posix().encode("utf-8"))
@@ -923,6 +912,11 @@ def backup_push(
 
 def commit_presets(message: str, include_config: bool = False, presets_only: bool = False) -> None:
     """Record local preset changes while keeping machine-specific files local."""
+    from skill_ctl.core.storage import remove_redundant_agent_folders
+
+    presets_dir = BASE_DIR / "presets"
+    if presets_dir.is_dir():
+        remove_redundant_agent_folders(presets_dir.iterdir())
     keep_empty_presets()
     untrack_if_tracked("applied.json")
     untrack_if_tracked("cache")

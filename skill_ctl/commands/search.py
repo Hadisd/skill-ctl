@@ -29,12 +29,6 @@ from skill_ctl.runner import run_npx_skills
 from skill_ctl.ui import console, print_error, print_header, print_success, print_warn
 
 
-def is_subsequence(term: str, text: str) -> bool:
-    """True if every character of term appears in text, in order but not adjacent."""
-    it = iter(text)
-    return all(char in it for char in term)
-
-
 def match_span(term: str, text: str) -> Optional[int]:
     """How much of text the first greedy subsequence match spans. None if not a subsequence."""
     start = end = -1
