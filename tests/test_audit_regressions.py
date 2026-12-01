@@ -12,7 +12,7 @@ import pytest
 
 def make_skill(path, content="# skill\n"):
     path.mkdir(parents=True, exist_ok=True)
-    (path / "SKILL.md").write_text(content, encoding="utf-8")
+    (path / "SKILL.md").write_bytes(content.encode("utf-8"))
     return path
 
 
@@ -201,10 +201,12 @@ def test_metadata_reads_are_bounded(tmp_path):
         tracemalloc.stop()
 
 
-def test_diff_summaries_do_not_build_patches(tmp_path, monkeypatch):
+@pytest.mark.parametrize("line_ending", ["\n", "\r\n"])
+def test_diff_summaries_do_not_build_patches(tmp_path, monkeypatch, line_ending):
     from skill_ctl.commands import diff
 
-    left, right = make_skill(tmp_path / "left", "old\n"), make_skill(tmp_path / "right", "new\n")
+    left = make_skill(tmp_path / "left", "old" + line_ending)
+    right = make_skill(tmp_path / "right", "new" + line_ending)
     with monkeypatch.context() as context:
         context.setattr(
             diff.difflib, "unified_diff", lambda *a, **kw: pytest.fail("unrequested patch")
@@ -214,7 +216,7 @@ def test_diff_summaries_do_not_build_patches(tmp_path, monkeypatch):
         {"path": "SKILL.md", "binary": False, "added": 1, "deleted": 1, "diff": []}
     ]
     patch = diff.diff_directories(left, right, include_patch=True)
-    assert "-old\n+new\n" in "".join(patch["modified"][0]["diff"])
+    assert f"-old{line_ending}+new{line_ending}" in "".join(patch["modified"][0]["diff"])
 
 
 @pytest.mark.parametrize("scope", ["project", "presets"])

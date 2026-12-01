@@ -71,7 +71,9 @@ def test_preserve_referenced_legacy_paths(storage, tmp_path, monkeypatch, extend
 
         def readlink(path):
             target = original_readlink(path)
-            return Path("\\\\?\\" + str(target)) if target.is_absolute() else target
+            if target.is_absolute() and not str(target).startswith(("\\\\?\\", "\\??\\")):
+                return Path("\\\\?\\" + str(target))
+            return target
 
         monkeypatch.setattr(Path, "readlink", readlink)
     registry.record_apply(project, "demo", ["tool"], [".claude/skills"], "symlink")
@@ -140,7 +142,7 @@ def test_matching_relative_link_text_does_not_prove_a_copy_is_redundant(storage)
     for folder, text in ((canonical, "shared config"), (copied, "custom Claude config")):
         (folder.parent.parent / "settings.json").write_text(text, encoding="utf-8")
         try:
-            (folder / "config.json").symlink_to("../../settings.json")
+            (folder / "config.json").symlink_to(Path("../../settings.json"))
         except OSError:
             pytest.skip("Symlinks unavailable")
     assert remove_redundant_agent_folders([preset]) == []
