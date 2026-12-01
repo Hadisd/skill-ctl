@@ -173,7 +173,7 @@ def _read_raw_config() -> Optional[dict]:
         import yaml
 
         with open(CONFIG_FILE, "r", encoding="utf-8") as f:
-            data = yaml.safe_load(f)
+            data = yaml.load(f, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
     except Exception as e:
         warnings.warn(f"Could not parse {CONFIG_FILE}: {e}", RuntimeWarning)
         return None

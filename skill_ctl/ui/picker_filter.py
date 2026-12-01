@@ -3,9 +3,7 @@
 import json
 import os
 import re
-import subprocess
 import sys
-from pathlib import Path
 
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 
@@ -15,10 +13,12 @@ def prioritize_names(lines: list[str], query: str) -> list[str]:
     if not query:
         return lines
 
+    import subprocess
+
     env = dict(os.environ, FZF_DEFAULT_OPTS="")
     env.pop("FZF_DEFAULT_OPTS_FILE", None)
 
-    def matches(fields: str) -> list[str]:
+    def matches(fields: str, candidates: list[str]) -> list[str]:
         import shutil
 
         fzf_bin = shutil.which("fzf") or "fzf"
@@ -37,7 +37,7 @@ def prioritize_names(lines: list[str], query: str) -> list[str]:
                     "--filter",
                     query,
                 ],
-                input="\n".join(lines),
+                input="\n".join(candidates),
                 capture_output=True,
                 text=True,
                 encoding="utf-8",
@@ -51,15 +51,24 @@ def prioritize_names(lines: list[str], query: str) -> list[str]:
             result.check_returncode()
         return result.stdout.splitlines()
 
-    all_matches = matches("1..4")
+    all_matches = matches("1..4", lines)
     if not all_matches:
         return lines
     ranks = {line: (1, index) for index, line in enumerate(all_matches)}
-    ranks.update({line: (0, index) for index, line in enumerate(matches("1"))})
+    candidates = lines
+    # Inverse and suffix terms can match a name without matching its full row.
+    if "!" not in query and "$" not in query:
+        if len(all_matches) == 1:
+            return sorted(lines, key=lambda line: ranks.get(ANSI_ESCAPE.sub("", line), (2, 0)))
+        if len(all_matches) * 2 < len(lines):
+            matched = set(all_matches)
+            candidates = [line for line in lines if ANSI_ESCAPE.sub("", line) in matched]
+    ranks.update({line: (0, index) for index, line in enumerate(matches("1", candidates))})
     return sorted(lines, key=lambda line: ranks.get(ANSI_ESCAPE.sub("", line), (2, 0)))
 
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    lines = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+    with open(sys.argv[1], encoding="utf-8") as source:
+        lines = json.load(source)
     print("\n".join(prioritize_names(lines, sys.argv[2])))

@@ -5,28 +5,57 @@ import os
 import shutil
 import sys
 from pathlib import Path
-from typing import Annotated, Optional
+from typing import TYPE_CHECKING, Annotated, Optional
 
 import typer
 
-from skill_ctl.backup import maybe_auto_push
-from skill_ctl.config import load_config
+from skill_ctl.config import load_config, valid_preset_name
 from skill_ctl.constants import PRESETS_DIR
-from skill_ctl.picker import DEFAULT_HEADER, pick, rows_for
-from skill_ctl.presets import (
-    add_installed_to_global,
-    ensure_preset_dir,
-    get_global_skills,
-    get_preset_skills,
-    preset_path,
-    remove_skills_from_preset,
-)
-from skill_ctl.presets import (
-    apply as apply_preset,
-)
+from skill_ctl.picker import DEFAULT_HEADER, get_global_skills, pick, rows_for
 from skill_ctl.registry import presets_for
 from skill_ctl.runner import run_npx_skills
+from skill_ctl.skillscan import get_preset_skill_paths
+from skill_ctl.skillscan import get_preset_skills as get_preset_skills
 from skill_ctl.ui import console, print_error, print_header, print_success, print_warn
+
+if TYPE_CHECKING:
+    from skill_ctl.backup import maybe_auto_push
+    from skill_ctl.presets import (
+        add_installed_to_global,
+        ensure_preset_dir,
+        preset_path,
+        remove_skills_from_preset,
+    )
+    from skill_ctl.presets import apply as apply_preset
+
+_ACTION_EXPORTS = {
+    name: ("skill_ctl.presets", target)
+    for name, target in (
+        ("add_installed_to_global", "add_installed_to_global"),
+        ("ensure_preset_dir", "ensure_preset_dir"),
+        ("preset_path", "preset_path"),
+        ("remove_skills_from_preset", "remove_skills_from_preset"),
+        ("apply_preset", "apply"),
+    )
+}
+_ACTION_EXPORTS["maybe_auto_push"] = ("skill_ctl.backup", "maybe_auto_push")
+
+
+def __getattr__(name: str):
+    if name in _ACTION_EXPORTS:
+        module_name, target = _ACTION_EXPORTS[name]
+        module = __import__(module_name, fromlist=[target])
+        value = getattr(module, target)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
+
+
+def _load_actions() -> None:
+    """Load mutations only after a selection; keep existing imported names compatible."""
+    for name in _ACTION_EXPORTS:
+        if name not in globals():
+            __getattr__(name)
 
 
 def match_span(term: str, text: str) -> Optional[int]:
@@ -72,7 +101,10 @@ def collect(preset: Optional[str], global_only: bool = False) -> list:
         preset_names = [p.strip() for p in preset.split(",") if p.strip()]
         preset_dirs = []
         for p_name in preset_names:
-            directory = preset_path(p_name)
+            if not valid_preset_name(p_name):
+                print_error(f"Invalid preset name '{p_name}': must be a single directory name.")
+                sys.exit(1)
+            directory = PRESETS_DIR / p_name
             if not directory.is_dir():
                 print_error(f"Preset '{p_name}' not found at {directory}")
                 sys.exit(1)
@@ -91,7 +123,7 @@ def collect(preset: Optional[str], global_only: bool = False) -> list:
 
     rows = []
     for directory in preset_dirs:
-        rows.extend(rows_for(directory.name, get_preset_skills(directory)))
+        rows.extend(rows_for(directory.name, get_preset_skill_paths(directory)))
     if not preset:
         rows.extend(get_global_skills(load_config()))
     return rows
@@ -112,6 +144,8 @@ def apply_picked(chosen: list, project: Optional[str]) -> None:
             "they are already available globally."
         )
 
+    if by_preset:
+        _load_actions()
     for preset, names in sorted(by_preset.items()):
         print_header(f"Applying {len(names)} skill{'s' if len(names) != 1 else ''} from '{preset}'")
         apply_preset(preset=preset, skill=",".join(sorted(names)), project=project)
@@ -355,6 +389,7 @@ def search(
                 console.print()
                 return
 
+        _load_actions()
         target = (
             ensure_preset_dir(target_preset)
             if target_preset
@@ -450,6 +485,7 @@ def search(
         print_warn("Nothing picked.")
         return
 
+    _load_actions()
     action = chosen[0].get("_action") if chosen else None
 
     if action == "alt-x":

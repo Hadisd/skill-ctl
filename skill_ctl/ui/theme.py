@@ -6,12 +6,13 @@ maps those semantic names to real colors, once per theme, so switching themes
 never means touching the command files again.
 """
 
-import os
-from typing import Optional
+from __future__ import annotations
 
-from rich.color import ColorSystem, ColorType
-from rich.style import Style
-from rich.theme import Theme
+import os
+from typing import TYPE_CHECKING, Optional
+
+if TYPE_CHECKING:
+    from rich.theme import Theme
 
 # Semantic roles used throughout the codebase:
 #   header   - section titles, panel borders, the "0) all ..." leading entry
@@ -183,6 +184,8 @@ def is_valid_theme(name: Optional[str]) -> bool:
 
 
 def build_theme(name: Optional[str] = None) -> Theme:
+    from rich.theme import Theme
+
     return Theme(THEMES[resolve_theme_name(name)])
 
 
@@ -222,7 +225,6 @@ def install_typer_styling(name: Optional[str] = None) -> None:
     up front just to restyle it charged every invocation for a renderer it
     never used. This waits for typer's own import instead, then restyles.
     """
-    import importlib.abc
     import importlib.util
     import sys
 
@@ -230,7 +232,7 @@ def install_typer_styling(name: Optional[str] = None) -> None:
         style_typer_help(name)
         return
 
-    class RestyleOnImport(importlib.abc.MetaPathFinder):
+    class RestyleOnImport:
         def find_spec(self, fullname, path, target=None):
             if fullname != "typer.rich_utils":
                 return None
@@ -262,6 +264,9 @@ def _ansi_prefix(style: str) -> str:
     text, not through a Console, so this pulls just the codes out of what
     rich would otherwise wrap around a string.
     """
+    from rich.color import ColorSystem
+    from rich.style import Style
+
     rendered = Style.parse(style).render(_MARKER, color_system=ColorSystem.TRUECOLOR)
     return rendered.split(_MARKER)[0]
 
@@ -308,6 +313,9 @@ def _fzf_value(style: str) -> str:
     fixed hex for "cyan" would flatten it to rich's own approximation instead
     of the terminal's actual (often brighter) rendering.
     """
+    from rich.color import ColorType
+    from rich.style import Style
+
     color = Style.parse(style).color
     if color.type == ColorType.TRUECOLOR:
         triplet = color.get_truecolor()

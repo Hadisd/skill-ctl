@@ -9,7 +9,6 @@ from skill_ctl.ui.console import (
     print_warn,
     set_theme,
 )
-from skill_ctl.ui.theme import THEMES, build_theme, is_valid_theme, resolve_theme_name
 
 __all__ = [
     "THEMES",
@@ -26,6 +25,10 @@ __all__ = [
 ]
 
 _LAZY_EXPORTS = {
+    **{
+        name: ("skill_ctl.ui.theme", name)
+        for name in ("THEMES", "build_theme", "is_valid_theme", "resolve_theme_name")
+    },
     "ALL_PRESETS": ("skill_ctl.constants", "ALL_PRESETS"),
     "Prompt": ("rich.prompt", "Prompt"),
     "prompt_add_source": ("skill_ctl.ui.prompts", "prompt_add_source"),

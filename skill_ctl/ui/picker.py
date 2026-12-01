@@ -16,8 +16,7 @@ from datetime import date
 from pathlib import Path
 from typing import Optional
 
-from skill_ctl.catalog import format_relative_time, shell_quote
-from skill_ctl.config import load_config
+from skill_ctl.config import global_skill_dirs, load_config
 from skill_ctl.constants import (
     BASE_DIR,
     PREVIEW_TOGGLE_BIND,
@@ -26,6 +25,7 @@ from skill_ctl.constants import (
 from skill_ctl.picker_filter import prioritize_names
 from skill_ctl.theme import bat_theme, fzf_color_arg, picker_ansi
 from skill_ctl.ui import print_warn
+from skill_ctl.ui.formatting import format_relative_time, shell_quote
 
 # Descriptions are truncated for fzf, whose lines cannot wrap. The preview pane
 # shows the whole SKILL.md anyway.
@@ -80,7 +80,7 @@ MAX_METADATA_CACHE_BYTES = 8 * 1024 * 1024
 def _prune_metadata_cache(cache: dict) -> bool:
     before = len(cache)
     for path in list(cache):
-        if not isinstance(cache[path], dict) or not Path(path).is_file():
+        if not isinstance(cache[path], dict) or not os.path.isfile(path):
             del cache[path]
     while len(cache) > MAX_METADATA_CACHE_ENTRIES:
         del cache[next(iter(cache))]
@@ -174,7 +174,7 @@ def parse_skill_meta(skill_dir: Path) -> tuple[str, str, Optional[float | str]]:
         try:
             import yaml
 
-            values = yaml.safe_load(block)
+            values = yaml.load(block, Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
         except Exception:
             return name, description, updated_at
         if not isinstance(values, dict):
@@ -188,38 +188,61 @@ def parse_skill_meta(skill_dir: Path) -> tuple[str, str, Optional[float | str]]:
     return name, description, updated_at
 
 
-def skill_meta(skill_dir: Path) -> tuple[str, str, Optional[float | str]]:
+def _metadata_matches(entry: object, st: os.stat_result) -> bool:
+    return (
+        isinstance(entry, dict)
+        and entry.get("mtime_ns") == st.st_mtime_ns
+        and entry.get("size") == st.st_size
+        and entry.get("ino") == st.st_ino
+        and entry.get("dev") == st.st_dev
+    )
+
+
+def skill_meta(skill_dir: Path | str) -> tuple[str, str, Optional[float | str]]:
     """The name, description, and update timestamp from a skill's SKILL.md frontmatter/mtime.
 
     Falls back to the directory name, no description, and file mtime.
     Uses an mtime/size-validated cache for fast repeat searches.
     """
     global _METADATA_CACHE_DIRTY
-    skill_file = skill_dir / "SKILL.md"
+    folder_name = (
+        os.path.basename(os.path.normpath(skill_dir))
+        if isinstance(skill_dir, str)
+        else skill_dir.name
+    )
+    skill_file = os.path.join(skill_dir, "SKILL.md")
     try:
-        resolved = str(skill_file.resolve())
-        st = skill_file.stat()
+        st = os.stat(skill_file)
     except OSError:
-        return skill_dir.name, "", None
+        return folder_name, "", None
 
     cache = _load_metadata_cache()
+    # Most skills already use canonical paths. Identity checks also catch a replaced
+    # file or a retargeted parent link with the same timestamp and byte length.
+    resolved = skill_file if os.path.isabs(skill_file) else os.path.abspath(skill_file)
     entry = cache.get(resolved)
-    if (
-        isinstance(entry, dict)
-        and entry.get("mtime_ns") == st.st_mtime_ns
-        and entry.get("size") == st.st_size
-    ):
+    matches = _metadata_matches(entry, st)
+    if not st.st_ino or not matches:
+        try:
+            resolved = str(Path(skill_file).resolve())
+        except OSError:
+            return folder_name, "", None
+        entry = cache.get(resolved)
+        matches = _metadata_matches(entry, st)
+    if matches:
         return (
-            entry.get("name", skill_dir.name),
+            entry.get("name", folder_name),
             entry.get("description", ""),
             entry.get("updated_at", st.st_mtime),
         )
 
-    name, description, frontmatter_updated = parse_skill_meta(skill_dir)
+    name, description, frontmatter_updated = parse_skill_meta(Path(skill_dir))
     updated_at = frontmatter_updated or st.st_mtime
     cache[resolved] = {
         "mtime_ns": st.st_mtime_ns,
         "size": st.st_size,
+        "ino": st.st_ino,
+        "dev": st.st_dev,
         "name": name,
         "description": description,
         "updated_at": updated_at,
@@ -259,7 +282,31 @@ def rows_for(preset: str, skills: dict, scope: str = "preset") -> list:
                 "path": str(path),
             }
         )
-    _save_metadata_cache()
+    return rows
+
+
+def get_global_skills(config: dict) -> list:
+    """Skills in configured global folders, keeping their folder as the source."""
+    rows = []
+    for directory in global_skill_dirs(config):
+        if not directory.is_dir():
+            continue
+        skills = {}
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    if entry.name.startswith(".") or not entry.is_dir():
+                        continue
+                    if os.path.isfile(os.path.join(entry.path, "SKILL.md")):
+                        skills[entry.name] = entry.path
+        except OSError:
+            pass
+        label = (
+            "~/" + directory.relative_to(Path.home()).as_posix()
+            if directory.is_relative_to(Path.home())
+            else str(directory)
+        )
+        rows.extend(rows_for(label, skills, scope="global"))
     return rows
 
 
@@ -284,6 +331,7 @@ def wants_picker(config: dict, explicit: bool = False) -> bool:
 
 def pick(rows: list, header: Optional[str] = None, action: str = "apply", query: str = "") -> list:
     """Choose from the rows: fzf when it can run, a numbered list otherwise."""
+    _save_metadata_cache()
     if shutil.which("fzf"):
         chosen, ran = pick_with_fzf(rows, header, query)
         if ran:
@@ -324,8 +372,10 @@ def pick_with_fzf(rows: list, header: Optional[str] = None, query: str = "") -> 
     with tempfile.TemporaryDirectory(prefix="skctl-picker-") as temporary:
         snapshot = Path(temporary) / "rows.json"
         snapshot.write_text(json.dumps(lines), encoding="utf-8")
+        helper = Path(__file__).with_name("picker_filter.py")
+        # This helper uses only the standard library; skip site and package startup.
         reload_rows = (
-            f"{shell_quote(sys.executable)} -m skill_ctl.ui.picker_filter "
+            f"{shell_quote(sys.executable)} -S {shell_quote(str(helper))} "
             f"{shell_quote(str(snapshot))} {{q}}"
         )
 

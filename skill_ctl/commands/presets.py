@@ -1,7 +1,6 @@
 """Preset storage and application logic (apply, unapply, presets)."""
 
 import json
-import os
 import re
 import shlex
 import shutil
@@ -31,7 +30,6 @@ from skill_ctl.archive import copy_skill_tree, replace_directory_atomically
 from skill_ctl.backup import maybe_auto_push
 from skill_ctl.config import (
     get_agent_dir_map,
-    global_skill_dirs,
     invalidate_config_cache,
     load_config,
     valid_preset_name,
@@ -55,7 +53,14 @@ from skill_ctl.linker import (
     skill_destination_is_safe,
     skill_kinds,
 )
-from skill_ctl.picker import DEFAULT_HEADER, pick, preview_markdown_command, rows_for, wants_picker
+from skill_ctl.picker import (
+    DEFAULT_HEADER,
+    get_global_skills,
+    pick,
+    preview_markdown_command,
+    rows_for,
+    wants_picker,
+)
 from skill_ctl.prompts import (
     prompt_apply_destination,
     prompt_apply_type,
@@ -346,31 +351,6 @@ def copy_skills_from_path(source_path: str, destination: Path) -> int:
         f"Copied {copied} skill{'s' if copied != 1 else ''} from {source} to '{destination.name}'"
     )
     return copied
-
-
-def get_global_skills(config: dict) -> list:
-    """Skills in configured global folders, keeping their folder as the source."""
-    rows = []
-    for directory in global_skill_dirs(config):
-        if not directory.is_dir():
-            continue
-        skills = {}
-        try:
-            with os.scandir(directory) as entries:
-                for entry in entries:
-                    if entry.name.startswith(".") or not entry.is_dir():
-                        continue
-                    if os.path.isfile(os.path.join(entry.path, "SKILL.md")):
-                        skills[entry.name] = Path(entry.path)
-        except OSError:
-            pass
-        label = (
-            "~/" + directory.relative_to(Path.home()).as_posix()
-            if directory.is_relative_to(Path.home())
-            else str(directory)
-        )
-        rows.extend(rows_for(label, skills, scope="global"))
-    return rows
 
 
 def preview_apply(

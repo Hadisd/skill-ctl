@@ -1,14 +1,13 @@
 """Generic Rich console formatting."""
 
+from __future__ import annotations
+
 import re
 import sys
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
-from rich.console import Console
-from rich.errors import MarkupError
-from rich.markup import escape
-
-from skill_ctl.ui.theme import build_theme
+if TYPE_CHECKING:
+    from rich.console import Console
 
 
 class _LazyConsole:
@@ -18,6 +17,10 @@ class _LazyConsole:
 
     def _get(self) -> Console:
         if self._instance is None:
+            from rich.console import Console
+
+            from skill_ctl.ui.theme import build_theme
+
             self._instance = Console(stderr=self._stderr, theme=build_theme(_current_theme_name))
         return self._instance
 
@@ -27,6 +30,8 @@ class _LazyConsole:
     def print(self, *args, **kwargs):
         """Console.print, but text with a stray tag (e.g. "[/x]" in a skill description,
         which comes from whoever wrote the skill) is shown literally instead of raising."""
+        from rich.errors import MarkupError
+
         try:
             return self._get().print(*args, **kwargs)
         except MarkupError:
@@ -51,6 +56,11 @@ _TAG_RE = re.compile(r"\[/?[a-zA-Z_]+\]")
 def set_theme(name: Optional[str]) -> None:
     global _current_theme_name
     _current_theme_name = name
+    if console._instance is None and err_console._instance is None:
+        return
+
+    from skill_ctl.ui.theme import build_theme
+
     theme = build_theme(name)
     if console._instance is not None:
         console._instance.push_theme(theme, inherit=False)
@@ -79,18 +89,26 @@ def _safe_print(target_console: _LazyConsole, text: str) -> None:
 
 
 def print_header(text: str) -> None:
+    from rich.markup import escape
+
     _safe_print(console, f"[header]◇[/header]  [bold]{escape(text)}[/bold]")
 
 
 def print_success(text: str) -> None:
+    from rich.markup import escape
+
     _safe_print(console, f"[success]✓[/success]  {escape(text)}")
 
 
 def print_warn(text: str) -> None:
+    from rich.markup import escape
+
     _safe_print(console, f"[warn]![/warn]  {escape(text)}")
 
 
 def print_error(text: str) -> None:
+    from rich.markup import escape
+
     _safe_print(err_console, f"[error]✗[/error]  {escape(text)}")
 
 

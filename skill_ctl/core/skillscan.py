@@ -22,21 +22,21 @@ def _subdirs(path: Path) -> list[os.DirEntry]:
         return []
 
 
-def get_preset_skills(preset_dir: Path) -> dict[str, Path]:
+def get_preset_skill_paths(preset_dir: Path) -> dict[str, str]:
     """Finds all skills inside a preset directory.
 
     The agent folders win over a skill sitting directly in the preset, and
     .agents wins over .claude, so a skill linked into both is reported once.
     """
-    skills: dict[str, Path] = {}
+    skills: dict[str, str] = {}
 
     # 1. Check .agents/skills
     for entry in _subdirs(preset_dir / ".agents" / "skills"):
-        skills[entry.name] = Path(entry.path)
+        skills[entry.name] = entry.path
 
     # 2. Check .claude/skills
     for entry in _subdirs(preset_dir / ".claude" / "skills"):
-        skills.setdefault(entry.name, Path(entry.path))
+        skills.setdefault(entry.name, entry.path)
 
     # 3. Check direct subdirectories with SKILL.md
     try:
@@ -45,8 +45,13 @@ def get_preset_skills(preset_dir: Path) -> dict[str, Path]:
                 if entry.name.startswith(".") or not entry.is_dir():
                     continue
                 if os.path.exists(os.path.join(entry.path, "SKILL.md")):
-                    skills.setdefault(entry.name, Path(entry.path))
+                    skills.setdefault(entry.name, entry.path)
     except (FileNotFoundError, NotADirectoryError):
         return skills
 
     return skills
+
+
+def get_preset_skills(preset_dir: Path) -> dict[str, Path]:
+    """Return Path objects for callers that inspect or modify skill directories."""
+    return {name: Path(path) for name, path in get_preset_skill_paths(preset_dir).items()}
