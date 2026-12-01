@@ -1,0 +1,35 @@
+{
+  "date": "2026-12-01",
+  "platform": "Linux x86_64",
+  "python": "3.13.11",
+  "baseline_ref": "v0.2.8",
+  "baseline_commit": "6917fd99c624e9660e213d7bc65410e5107e21f6",
+  "optimized_base_commit": "fb2eac932a4b762efe66987afea64e16929f5099",
+  "additional_change": "Shared metadata path-root cache",
+  "skills": 5000,
+  "presets": 5000,
+  "trials": 3,
+  "cache_policy": "Metadata cache deleted before each invocation; OS filesystem cache retained.",
+  "samples_ms": {
+    "v0.2.8": [
+      69635.819,
+      68854.116,
+      68082.648
+    ],
+    "current": [
+      295.968,
+      291.569,
+      294.219
+    ]
+  },
+  "median_ms": {
+    "v0.2.8": 68854.116,
+    "current": 294.219
+  },
+  "speedup": 234.02,
+  "output_check": "All six stdout SHA-256 digests matched; each JSON result contained 5000 rows.",
+  "dominant_fix": "One metadata-cache flush per command instead of a growing-cache rewrite per preset.",
+  "scope": "High preset-count stress case; the usual 30-preset workload has smaller gains.",
+  "reproduce": "uv run python benchmarks/local_search.py --baseline v0.2.8 --skills 5000 --presets 5000 --runs 3",
+  "metadata": "Simple unquoted name and description frontmatter."
+}

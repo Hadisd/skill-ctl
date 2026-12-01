@@ -47,6 +47,60 @@ def test_cached_string_paths_need_no_path_objects(tmp_path, monkeypatch):
     assert picker.skill_meta(str(skill)) == expected
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows uses its junction-aware resolver")
+def test_cold_scan_resolves_shared_ancestors_once(tmp_path, monkeypatch):
+    from skill_ctl.ui import picker
+
+    skills = [make_skill(tmp_path / "skills" / f"skill-{number}") for number in range(4)]
+    original = os.path.realpath
+    calls = []
+
+    def resolve(path, *args, **kwargs):
+        calls.append(os.fspath(path))
+        return original(path, *args, **kwargs)
+
+    monkeypatch.setattr(os.path, "realpath", resolve)
+    for skill in skills:
+        assert picker.skill_meta(str(skill))[0] == "alpha"
+    assert calls == [str(tmp_path / "skills")]
+
+
+@pytest.mark.parametrize("replace_old_root", [False, True])
+def test_cached_parent_resolution_survives_root_retarget_and_rename(tmp_path, replace_old_root):
+    from skill_ctl.ui import picker
+
+    first = make_skill(tmp_path / "one" / "skills" / "skill", "alpha")
+    second = make_skill(tmp_path / "two" / "skills" / "skill", "bravo")
+    alias = tmp_path / "alias"
+    try:
+        alias.symlink_to(first.parent, target_is_directory=True)
+    except OSError:
+        pytest.skip("Symlinks unavailable")
+    assert picker.skill_meta(str(alias / "skill"))[0] == "alpha"
+    alias.unlink()
+    alias.symlink_to(second.parent, target_is_directory=True)
+    assert picker.skill_meta(str(alias / "skill"))[0] == "bravo"
+    second.parent.parent.rename(tmp_path / "moved")
+    if replace_old_root:
+        make_skill(second, "other")
+    alias.unlink()
+    alias.symlink_to(tmp_path / "moved" / "skills", target_is_directory=True)
+    assert picker.skill_meta(str(alias / "skill"))[0] == "bravo"
+    assert str((alias / "skill" / "SKILL.md").resolve()) in picker._METADATA_CACHE
+
+
+def test_metadata_resolver_falls_back_when_inode_ids_are_unavailable(tmp_path):
+    from types import SimpleNamespace
+
+    from skill_ctl.ui import picker
+
+    skill = make_skill(tmp_path / "skill")
+    filename = str(skill / "SKILL.md")
+    assert picker._resolve_skill_file(filename, SimpleNamespace(st_ino=0)) == str(
+        (skill / "SKILL.md").resolve()
+    )
+
+
 def test_string_scan_keeps_path_api_and_storage_priority(tmp_path):
     from skill_ctl.core.skillscan import get_preset_skill_paths, get_preset_skills
 

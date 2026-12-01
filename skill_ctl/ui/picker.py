@@ -6,9 +6,11 @@ without the two modules importing each other.
 """
 
 import atexit
+import functools
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -198,6 +200,43 @@ def _metadata_matches(entry: object, st: os.stat_result) -> bool:
     )
 
 
+@functools.lru_cache(maxsize=128)
+def _resolved_metadata_root(root: str, _identity: tuple) -> str:
+    """Directory stat fields in the key invalidate retargeted symlink roots."""
+    return os.path.realpath(root)
+
+
+def _resolve_skill_file(filename: str, file_stat: os.stat_result) -> str:
+    # Windows junctions and filesystems without inode IDs need the full resolver.
+    if sys.platform == "win32" or not file_stat.st_ino:
+        return str(Path(filename).resolve())
+    absolute = filename if os.path.isabs(filename) else os.path.join(os.getcwd(), filename)
+    parent, name = os.path.split(absolute)
+    root, folder = os.path.split(parent)
+    if folder in ("", ".", ".."):
+        return str(Path(filename).resolve())
+    root_stat = os.stat(root)
+    if not root_stat.st_ino:
+        return str(Path(filename).resolve())
+    identity = (root_stat.st_dev, root_stat.st_ino, root_stat.st_mtime_ns, root_stat.st_ctime_ns)
+    resolved_parent = os.path.join(_resolved_metadata_root(root, identity), folder)
+    if not os.path.islink(resolved_parent):
+        candidate = os.path.join(resolved_parent, name)
+        try:
+            candidate_stat = os.lstat(candidate)
+        except OSError:
+            candidate_stat = None
+        if candidate_stat is not None and stat.S_ISLNK(candidate_stat.st_mode):
+            return str(Path(filename).resolve())
+        if candidate_stat is not None and (candidate_stat.st_dev, candidate_stat.st_ino) == (
+            file_stat.st_dev,
+            file_stat.st_ino,
+        ):
+            return candidate
+        _resolved_metadata_root.cache_clear()
+    return str(Path(filename).resolve())
+
+
 def skill_meta(skill_dir: Path | str) -> tuple[str, str, Optional[float | str]]:
     """The name, description, and update timestamp from a skill's SKILL.md frontmatter/mtime.
 
@@ -224,7 +263,7 @@ def skill_meta(skill_dir: Path | str) -> tuple[str, str, Optional[float | str]]:
     matches = _metadata_matches(entry, st)
     if not st.st_ino or not matches:
         try:
-            resolved = str(Path(skill_file).resolve())
+            resolved = _resolve_skill_file(skill_file, st)
         except OSError:
             return folder_name, "", None
         entry = cache.get(resolved)

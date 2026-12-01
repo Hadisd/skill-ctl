@@ -1,6 +1,8 @@
 """Compare local search and picker latency with a Git revision.
 
 Run: uv run python benchmarks/local_search.py --baseline v0.2.8
+Stress preset fanout: add --skills 5000 --presets 5000 --runs 3.
+Compare the latest path optimization: use --baseline fb2eac9.
 Uses temporary skills, config and caches; never reads the user's skill storage.
 """
 
@@ -22,13 +24,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", default="v0.2.8")
     parser.add_argument("--skills", type=int, default=1500)
+    parser.add_argument("--presets", type=int, default=30)
     parser.add_argument("--runs", type=int, default=7)
     parser.add_argument(
         "--quoted-descriptions", action="store_true", help="Exercise the YAML metadata fallback."
     )
     args = parser.parse_args()
-    if args.skills < 1 or args.runs < 1:
-        parser.error("--skills and --runs must be positive")
+    if args.skills < 1 or args.runs < 1 or args.presets < 1:
+        parser.error("--skills, --presets and --runs must be positive")
     source = Path(__file__).resolve().parents[1]
 
     with tempfile.TemporaryDirectory(prefix="skill-ctl-benchmark-") as temporary:
@@ -46,7 +49,7 @@ def main():
         (storage / "config.yaml").write_text("global_skill_dirs: []\n", encoding="utf-8")
         lines = []
         for number in range(args.skills):
-            name, preset = f"skill-{number:05d}", f"preset-{number % 30:02d}"
+            name, preset = f"skill-{number:05d}", f"preset-{number % args.presets:02d}"
             directory = storage / "presets" / preset / ".agents" / "skills" / name
             directory.mkdir(parents=True)
             description = f"Example skill number {number}."
@@ -62,6 +65,10 @@ def main():
         search = ["-m", "skill_ctl.cli", "search"]
         # Match the reload command used by each version's interactive picker.
         picker_before = ["-m", "skill_ctl.ui.picker_filter", str(rows_file)]
+        if " -m skill_ctl.ui.picker_filter " not in (baseline / "skill_ctl/ui/picker.py").read_text(
+            encoding="utf-8"
+        ):
+            picker_before = ["-S", str(baseline / "skill_ctl/ui/picker_filter.py"), str(rows_file)]
         picker_after = ["-S", str(source / "skill_ctl/ui/picker_filter.py"), str(rows_file)]
         cases = {
             "Search, warm cache": [*search, "--local", "--json"],
@@ -85,7 +92,9 @@ def main():
             )
             for name, path in (("before", baseline), ("after", source))
         }
-        print(f"{args.skills} skills, 30 presets, median of {args.runs} runs")
+        print(
+            f"{args.skills} skills, {min(args.presets, args.skills)} presets, median of {args.runs} runs"
+        )
         if args.quoted_descriptions:
             print("Metadata: quoted YAML descriptions")
         print(f"Baseline: {args.baseline}; after: working tree; Python {sys.version.split()[0]}")
