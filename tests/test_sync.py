@@ -312,6 +312,52 @@ def global_skill(env, name="caveman", content="# caveman\n"):
     return path
 
 
+@pytest.mark.parametrize("download_first", [False, True])
+def test_global_sync_preserves_draft_at_incoming_skill_path(tmp_path, remote, download_first):
+    first, second = pair(tmp_path, remote)
+    global_skill(first, "research")
+    run(first, "sync", "-g")
+    if download_first:
+        run(second, "sync")
+
+    draft = Path(second["HOME"]) / ".agents/skills/research/notes.md"
+    draft.parent.mkdir(parents=True)
+    draft.write_text("Local draft\n", encoding="utf-8")
+    head = git(second, "rev-parse", "HEAD")
+
+    preview = run(second, "sync", "-g", "--dry-run")
+    output = run(second, "sync", "-g", ok=False)
+    for message in (preview, output):
+        assert "paths without SKILL.md" in message
+        assert "research" in message
+    assert draft.read_text(encoding="utf-8") == "Local draft\n"
+    assert not draft.with_name("SKILL.md").exists()
+    assert git(second, "rev-parse", "HEAD") == head
+
+    saved = Path(second["HOME"]) / "research-draft"
+    draft.parent.rename(saved)
+    run(second, "sync", "-g")
+    assert draft.with_name("SKILL.md").is_file()
+    assert (saved / "notes.md").read_text(encoding="utf-8") == "Local draft\n"
+
+
+def test_global_sync_does_not_delete_folder_after_local_skill_file_is_removed(tmp_path, remote):
+    first, second = pair(tmp_path, remote)
+    global_skill(first, "research")
+    run(first, "sync", "-g")
+    run(second, "sync", "-g")
+    installed = Path(second["HOME"]) / ".agents/skills/research/SKILL.md"
+    installed.unlink()
+    draft = installed.with_name("notes.md")
+    draft.write_text("Local draft\n", encoding="utf-8")
+    head = git(second, "rev-parse", "HEAD")
+
+    output = run(second, "sync", "-g", ok=False)
+    assert "paths without SKILL.md" in output
+    assert draft.read_text(encoding="utf-8") == "Local draft\n"
+    assert git(second, "rev-parse", "HEAD") == head
+
+
 def test_sync_global_skills_two_way_add_merge_and_delete(tmp_path, remote):
     first, second = pair(tmp_path, remote)
     global_skill(first, "caveman", "# caveman\n")

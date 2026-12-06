@@ -12,6 +12,7 @@ from skill_ctl.backup import (
     commit_presets,
     ensure_local_repo,
     git,
+    global_path_conflicts,
     global_sync_entries,
     has_repo,
     remote_url,
@@ -62,7 +63,7 @@ def check_sync_state() -> None:
         raise SystemExit(1)
 
 
-def check_remote_files() -> None:
+def check_remote_files() -> list[str]:
     """Never bring a legacy backup's machine-specific files onto this device."""
     paths = checked_git(["ls-tree", "-rz", "--name-only", REMOTE_BRANCH]).stdout.split("\0")
     excluded = [
@@ -83,6 +84,25 @@ def check_remote_files() -> None:
             "Remove those files from the backup, or use backup pull to restore it explicitly."
         )
         raise SystemExit(1)
+    return paths
+
+
+def check_global_paths(remote_paths: list[str], preview: bool) -> None:
+    entries = backed_up_global_entries() | global_sync_entries()
+    for path in remote_paths:
+        if path.startswith("global/") and path.endswith("/SKILL.md"):
+            skill_path = path.removeprefix("global/").removesuffix("/SKILL.md")
+            directory, _, name = skill_path.rpartition("/")
+            if directory:
+                entries.add((directory, name))
+    conflicts = global_path_conflicts(entries)
+    if conflicts:
+        print_warn("Global sync is blocked by local paths without SKILL.md.")
+        for path in conflicts:
+            console.print(f"  {path}", markup=False)
+        console.print("Move these paths aside before syncing.")
+        if not preview:
+            raise SystemExit(1)
 
 
 def show_sync_status(
@@ -237,10 +257,13 @@ def sync(
         print_header(f"Fetching backup from {sanitize_url(remote_url())}")
         checked_git(["fetch", "--prune", "origin"])
         remote_exists = has_commit(f"refs/remotes/{REMOTE_BRANCH}")
-        if remote_exists:
-            check_remote_files()
-        if dry_run or action == "status":
+        remote_paths = check_remote_files() if remote_exists else []
+        preview = dry_run or action == "status"
+        if preview:
             show_sync_status(remote_exists, preview=dry_run, include_global=include_global)
+        if include_global:
+            check_global_paths(remote_paths, preview)
+        if preview:
             return
 
         ensure_local_repo()

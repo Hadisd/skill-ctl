@@ -136,6 +136,25 @@ def backed_up_global_entries() -> set[tuple[str, str]]:
     }
 
 
+def global_path_conflicts(entries: set[tuple[str, str]]) -> list[Path]:
+    """Find occupied destinations the global skill scan cannot back up."""
+    configured = set(_global_rel_dirs())
+    home = Path.home()
+    presets_dir = BASE_DIR / "presets"
+    conflicts = []
+    for directory, name in sorted(entries):
+        if directory not in configured:
+            continue
+        path = home / directory / name
+        if (
+            (path.exists() or path.is_symlink())
+            and not (path / "SKILL.md").is_file()
+            and not _links_into_presets(path, presets_dir)
+        ):
+            conflicts.append(path)
+    return conflicts
+
+
 def _dir_digest(root: Path) -> str:
     """Fingerprint the files copied into a global skill backup."""
     ignored = {".git", "node_modules", "__pycache__", ".DS_Store"}
