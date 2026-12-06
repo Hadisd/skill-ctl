@@ -70,7 +70,7 @@ def test_copy_preset_rejects_linked_source(tmp_path):
 def test_project_operations_do_not_follow_external_parent_links(
     tmp_path, monkeypatch, capsys, action
 ):
-    from skill_ctl.commands import presets
+    from skill_ctl.commands import preset_apply as presets
     from skill_ctl.core.linker import apply_skills
 
     project = tmp_path / "project"
@@ -95,7 +95,7 @@ def test_project_operations_do_not_follow_external_parent_links(
 
 
 def test_apply_and_unapply_allow_internal_parent_links(tmp_path, monkeypatch):
-    from skill_ctl.commands import presets
+    from skill_ctl.commands import preset_apply as presets
     from skill_ctl.core.linker import apply_skills
 
     project = tmp_path / "project"
@@ -113,7 +113,7 @@ def test_apply_and_unapply_allow_internal_parent_links(tmp_path, monkeypatch):
 
 
 def test_global_sync_preserves_directory_link_edits(tmp_path, monkeypatch):
-    from skill_ctl.commands import backup
+    from skill_ctl.core import global_skills as backup
 
     home = tmp_path / "home"
     skill = make_skill(home / ".cursor/skills/tool")

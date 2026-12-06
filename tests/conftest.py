@@ -7,9 +7,10 @@ os.environ["COLUMNS"] = "200"
 
 
 @pytest.fixture(autouse=True)
-def _isolated_catalog_cache(tmp_path, monkeypatch):
-    """Isolate config, registry, and caches from other tests and the user's files."""
+def _isolated_storage(tmp_path, monkeypatch):
+    """Give every test its own config, registry, cache, and backup paths."""
     from skill_ctl import catalog, config, picker, registry
+    from skill_ctl.core import backup_repo, global_skills
 
     monkeypatch.setattr(config, "CONFIG_FILE", tmp_path / "config.yaml")
     config.invalidate_config_cache()
@@ -19,6 +20,9 @@ def _isolated_catalog_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(catalog, "REPO_CACHE_DIR", cache_root / "repos")
     monkeypatch.setattr(catalog, "SKILL_CACHE_DIR", cache_root / "skills")
     monkeypatch.setattr(registry, "APPLIED_FILE", tmp_path / "applied.json")
+    backup_dir = tmp_path / "backup"
+    monkeypatch.setattr(backup_repo, "BASE_DIR", backup_dir)
+    monkeypatch.setattr(global_skills, "BASE_DIR", backup_dir)
     monkeypatch.setattr(picker, "METADATA_CACHE_FILE", tmp_path / ".metadata_cache.json")
     monkeypatch.setattr(picker, "_METADATA_CACHE", None)
     monkeypatch.setattr(picker, "_METADATA_CACHE_DIRTY", False)

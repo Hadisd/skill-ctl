@@ -689,7 +689,7 @@ def test_npx_keeps_token_already_exported(npx_env, monkeypatch):
 @pytest.fixture
 def backup_home(tmp_path, monkeypatch):
     """A fake HOME with a secret outside any skill folder, wired into the backup module."""
-    from skill_ctl import backup
+    from skill_ctl.core import global_skills as backup
 
     home = tmp_path / "home"
     secret = home / ".ssh" / "id_rsa"
@@ -718,7 +718,7 @@ def _tree_text(root):
 
 
 def test_global_backup_push_does_not_copy_symlink_targets(backup_home):
-    from skill_ctl import backup
+    from skill_ctl.core import global_skills as backup
 
     home, secret, config = backup_home
     _skill_with_links(home / ".agents" / "skills" / "foo", secret)
@@ -735,7 +735,7 @@ def test_global_backup_push_does_not_copy_symlink_targets(backup_home):
 
 
 def test_global_backup_restore_does_not_copy_symlink_targets(backup_home):
-    from skill_ctl import backup
+    from skill_ctl.core import global_skills as backup
 
     home, secret, config = backup_home
     _skill_with_links(backup.BASE_DIR / "global" / ".agents" / "skills" / "foo", secret)

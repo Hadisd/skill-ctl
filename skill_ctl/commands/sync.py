@@ -5,23 +5,25 @@ from typing import Annotated, Literal, Optional
 
 import typer
 
-from skill_ctl.backup import (
+from skill_ctl.core.backup_repo import (
     BRANCH,
-    backed_up_global_entries,
     backup_lock,
     commit_presets,
     ensure_local_repo,
     git,
-    global_path_conflicts,
-    global_sync_entries,
     has_repo,
     remote_url,
-    restore_global_skills,
     sanitize_url,
+)
+from skill_ctl.core.constants import BASE_DIR
+from skill_ctl.core.global_skills import (
+    backed_up_global_entries,
+    global_path_conflicts,
+    global_sync_entries,
+    restore_global_skills,
     stage_global_skills,
     uncommitted_global_changes,
 )
-from skill_ctl.constants import BASE_DIR
 from skill_ctl.ui import console, print_error, print_header, print_success, print_warn
 
 REMOTE_BRANCH = f"origin/{BRANCH}"

@@ -10,6 +10,7 @@ import os
 import shutil
 import stat
 import sys
+import tempfile
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -139,26 +140,33 @@ def _remove_tree(path: Path) -> None:
 
 def replace_directory_atomically(staged: Path, target: Path) -> None:
     """Replace *target* with *staged* (same filesystem), restoring on error."""
-    backup: Optional[Path] = None
-    if target.exists() or target.is_symlink():
-        backup = staged.parent / ".skctl-backup"
-        counter = 0
-        while backup.exists() or backup.is_symlink():
-            counter += 1
-            backup = staged.parent / f".skctl-backup-{counter}"
+    if not (target.is_symlink() or target.exists()):
+        staged.rename(target)
+        return
+
+    # Keep the previous directory outside the caller's staging cleanup.
+    backup_dir = Path(tempfile.mkdtemp(prefix=".skctl-backup-", dir=target.parent))
+    backup = backup_dir / target.name
+    try:
         target.rename(backup)
+    except OSError:
+        _remove_tree(backup_dir)
+        raise
+
     try:
         staged.rename(target)
-    except OSError:
-        if (
-            backup is not None
-            and (backup.exists() or backup.is_symlink())
-            and not (target.exists() or target.is_symlink())
-        ):
+    except (OSError, KeyboardInterrupt):
+        try:
+            if target.is_symlink() or target.exists():
+                raise FileExistsError(target)
             backup.rename(target)
+        except OSError as error:
+            raise OSError(
+                f"Could not restore {target}. The previous files are at {backup}."
+            ) from error
+        _remove_tree(backup_dir)
         raise
-    if backup is not None and (backup.exists() or backup.is_symlink()):
-        _remove_tree(backup)
+    _remove_tree(backup_dir)
 
 
 def file_digest(path: Path) -> str:

@@ -23,8 +23,8 @@ from skill_ctl.ui import console, set_theme
 
 SUBCOMMAND_LOADERS = {
     "add": ("skill_ctl.commands.skills", "add"),
-    "apply": ("skill_ctl.commands.presets", "apply"),
-    "unapply": ("skill_ctl.commands.presets", "unapply"),
+    "apply": ("skill_ctl.commands.preset_apply", "apply"),
+    "unapply": ("skill_ctl.commands.preset_apply", "unapply"),
     "diff": ("skill_ctl.commands.diff", "diff_cmd"),
     "presets": ("skill_ctl.commands.presets", "presets"),
     "status": ("skill_ctl.commands.status", "status"),

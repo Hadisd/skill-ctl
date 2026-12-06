@@ -11,7 +11,7 @@ from rich.table import Table
 
 from skill_ctl.config import load_config, project_skill_dirs, valid_preset_name
 from skill_ctl.constants import PRESETS_DIR
-from skill_ctl.registry import load_applied, presets_for
+from skill_ctl.registry import load_applied, placement_mode, presets_for
 from skill_ctl.ui import console, print_error, print_header
 
 
@@ -137,7 +137,7 @@ def status(
                         origin = "broken link"
                 else:
                     for p_name, p_entry in recorded.items():
-                        if item.name in p_entry.get("skills", []) and p_entry.get("mode") == "copy":
+                        if placement_mode(p_entry, rel_dir, item.name) == "copy":
                             origin = f"copy → {p_name}"
                             break
                 skills_in_dir[item.name] = {

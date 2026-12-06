@@ -95,6 +95,40 @@ def save_applied(projects: dict) -> None:
         warnings.warn(f"Could not update {APPLIED_FILE.name}: {e}", RuntimeWarning)
 
 
+def recorded_placements(entry: dict, default_targets: Iterable[str] = ()) -> list[str]:
+    if "placements" in entry:
+        return entry["placements"]
+    return [
+        f"{target}/{name}"
+        for target in (entry.get("targets") or default_targets)
+        for name in entry.get("skills", [])
+    ]
+
+
+def placement_mode(entry: dict, target: str, name: str) -> Optional[str]:
+    """Return the recorded mode for one destination, with a fallback for legacy records."""
+    path = f"{target}/{name}"
+    if "placements" in entry:
+        if path not in entry["placements"]:
+            return None
+    elif name not in entry.get("skills", []) or (
+        entry.get("targets") and target not in entry["targets"]
+    ):
+        return None
+    if "copies" in entry:
+        return "copy" if path in entry["copies"] else "symlink"
+    return entry.get("mode", "symlink")
+
+
+def has_recorded_copies(entry: dict) -> bool:
+    return bool(entry["copies"]) if "copies" in entry else entry.get("mode") == "copy"
+
+
+def owned_copies(recorded: dict, preset: str) -> set[str]:
+    """Only exact recorded copy paths authorize overwriting a real directory."""
+    return set((recorded.get(preset) or {}).get("copies", []))
+
+
 def record_apply(
     project: Path,
     preset: str,
@@ -125,29 +159,12 @@ def record_apply(
     }
     if placed is not None:
         placed = set(placed)
-        previous_paths = previous.get(
-            "placements",
-            [
-                f"{target}/{name}"
-                for target in previous.get("targets", [])
-                for name in previous.get("skills", [])
-            ],
-        )
-        entry["placements"] = sorted(set(previous_paths) | placed)
+        entry["placements"] = sorted(set(recorded_placements(previous)) | placed)
         entry["copies"] = sorted((set(previous.get("copies", [])) - placed) | set(copies or []))
         for other_name, other_entry in list(in_project.items()):
             if other_name == preset:
                 continue
-            other_paths = set(
-                other_entry.get(
-                    "placements",
-                    [
-                        f"{target}/{name}"
-                        for target in other_entry.get("targets", [])
-                        for name in other_entry.get("skills", [])
-                    ],
-                )
-            )
+            other_paths = set(recorded_placements(other_entry))
             if not other_paths & placed:
                 continue
             remaining_paths = other_paths - placed

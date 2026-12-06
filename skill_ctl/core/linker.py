@@ -10,6 +10,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Optional
 
+from skill_ctl.core.archive import replace_directory_atomically
+from skill_ctl.core.registry import owned_copies as owned_copies
+
 
 def _clean_path_str(p: object) -> str:
     s = str(p)
@@ -178,16 +181,6 @@ def skill_kinds(
     return kinds
 
 
-def owned_copies(recorded: dict, preset: str) -> set[str]:
-    """Exact copied paths, never inferred from a skill/target cross product.
-
-    Older records cannot prove which targets were skipped; require --force
-    to refresh those copies instead of risking unrelated files.
-    """
-    entry = recorded.get(preset) or {}
-    return set(entry.get("copies", []))
-
-
 @dataclass
 class LinkResult:
     applied: dict[str, Path]
@@ -195,6 +188,7 @@ class LinkResult:
     kept: list[str]
     placed: set[str]
     copies: set[str]
+    failure: Optional[tuple[str, OSError]] = None
 
 
 def skill_destination_is_safe(project: Path, relative_dir: str, name: str) -> bool:
@@ -210,6 +204,34 @@ def skill_destination_is_safe(project: Path, relative_dir: str, name: str) -> bo
         return False
 
 
+def _install_skill(source: Path, destination: Path, copy: bool, overwrite: bool) -> Optional[bool]:
+    """Stage the replacement on the destination filesystem before publishing it."""
+
+    def keep_existing() -> bool:
+        return not overwrite and not destination.is_symlink() and destination.exists()
+
+    if keep_existing():
+        return None
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(
+        prefix=".skctl-apply-", dir=destination.parent, ignore_cleanup_errors=True
+    ) as temporary:
+        staged = Path(temporary) / destination.name
+        if not copy:
+            try:
+                staged.symlink_to(source.absolute(), target_is_directory=source.is_dir())
+            except OSError:
+                copy = True
+        if copy:
+            if staged.parent.resolve().is_relative_to(source.resolve()):
+                raise OSError(f"Cannot copy {source} into itself.")
+            shutil.copytree(source, staged)
+        if keep_existing():
+            return None
+        replace_directory_atomically(staged, destination)
+    return copy
+
+
 def apply_skills(
     project: Path,
     skills: dict[str, Path],
@@ -220,42 +242,27 @@ def apply_skills(
 ) -> LinkResult:
     """Link or copy skills into target directories without presentation or registry work."""
     owned = owned or set()
-    applied: dict[str, Path] = {}
-    kept: list[str] = []
-    placed: set[str] = set()
-    copies: set[str] = set()
-    copied = copy
+    result = LinkResult(applied={}, copied=copy, kept=[], placed=set(), copies=set())
     for name, source in sorted(skills.items()):
-        installed = False
         for relative_dir in target_dirs:
+            relative_path = f"{relative_dir}/{name}"
             if not skill_destination_is_safe(project, relative_dir, name):
-                kept.append(f"{relative_dir}/{name}")
+                result.kept.append(relative_path)
                 continue
             destination = project / relative_dir / name
-            relative_path = f"{relative_dir}/{name}"
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            if destination.is_symlink():
-                destination.unlink()
-            elif destination.exists():
-                if not (force or relative_path in owned):
-                    kept.append(f"{relative_dir}/{name}")
-                    continue
-                if destination.is_dir():
-                    shutil.rmtree(destination)
-                else:
-                    destination.unlink()
-            if not copied:
-                try:
-                    destination.symlink_to(source.absolute(), target_is_directory=source.is_dir())
-                    placed.add(relative_path)
-                    installed = True
-                    continue
-                except OSError:
-                    copied = True
-            shutil.copytree(source, destination)
-            placed.add(relative_path)
-            copies.add(relative_path)
-            installed = True
-        if installed:
-            applied[name] = source
-    return LinkResult(applied, copied, kept, placed, copies)
+            try:
+                copied = _install_skill(
+                    source, destination, result.copied, overwrite=force or relative_path in owned
+                )
+            except OSError as error:
+                result.failure = (relative_path, error)
+                return result
+            if copied is None:
+                result.kept.append(relative_path)
+                continue
+            result.copied = copied
+            result.applied[name] = source
+            result.placed.add(relative_path)
+            if copied:
+                result.copies.add(relative_path)
+    return result

@@ -20,13 +20,13 @@ from skill_ctl.ui import console, print_error, print_header, print_success, prin
 
 if TYPE_CHECKING:
     from skill_ctl.backup import maybe_auto_push
+    from skill_ctl.commands.preset_apply import apply as apply_preset
     from skill_ctl.presets import (
         add_installed_to_global,
         ensure_preset_dir,
         preset_path,
         remove_skills_from_preset,
     )
-    from skill_ctl.presets import apply as apply_preset
 
 _ACTION_EXPORTS = {
     name: ("skill_ctl.presets", target)
@@ -35,9 +35,9 @@ _ACTION_EXPORTS = {
         ("ensure_preset_dir", "ensure_preset_dir"),
         ("preset_path", "preset_path"),
         ("remove_skills_from_preset", "remove_skills_from_preset"),
-        ("apply_preset", "apply"),
     )
 }
+_ACTION_EXPORTS["apply_preset"] = ("skill_ctl.commands.preset_apply", "apply")
 _ACTION_EXPORTS["maybe_auto_push"] = ("skill_ctl.backup", "maybe_auto_push")
 
 

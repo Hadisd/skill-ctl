@@ -143,7 +143,7 @@ def test_sync_handles_utf8_paths_with_windows_default_encoding(tmp_path, remote)
 
 
 def test_git_capture_handles_invalid_utf8_output(tmp_path, remote, monkeypatch):
-    import skill_ctl.backup as backup
+    from skill_ctl.core import backup_repo as backup
 
     first, _ = pair(tmp_path, remote)
     content = base(first) / "presets/demo/.agents/skills/tdd/SKILL.md"

@@ -87,6 +87,112 @@ def test_resync_preserves_the_latest_preset_for_each_target(env, legacy_overlap)
     assert (env["proj"] / ".agents/skills/tdd/SKILL.md").read_text() == "# New version\n"
 
 
+@pytest.mark.parametrize("copy_first", [False, True])
+def test_resync_preserves_copy_and_link_modes_within_one_preset(env, copy_first):
+    commands = [("-s", "tdd", "--copy"), ("-s", "review")]
+    if not copy_first:
+        commands.reverse()
+    for args in commands:
+        assert skctl(env, "apply", "mypreset", "-a", "universal", *args).returncode == 0
+
+    preview = skctl(env, "apply", "--resync", "--dry-run")
+    source = env["presets"] / "mypreset/.agents/skills/tdd/SKILL.md"
+    source.write_text("# Updated copy\n", encoding="utf-8")
+    result = skctl(env, "apply", "--resync")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    copied = env["proj"] / ".agents/skills/tdd"
+    linked = env["proj"] / ".agents/skills/review"
+    assert not copied.is_symlink()
+    assert (copied / "SKILL.md").read_text(encoding="utf-8") == "# Updated copy\n"
+    assert linked.is_symlink()
+    assert "Would replace .agents/skills/tdd with copy" in preview.stdout
+    assert "Would replace link .agents/skills/review with link" in preview.stdout
+    assert record(env)["mypreset"]["copies"] == [".agents/skills/tdd"]
+
+
+def test_status_uses_the_recorded_mode_of_each_destination(env):
+    assert skctl(env, "apply", "mypreset", "-s", "tdd", "-a", "universal", "--copy").returncode == 0
+    assert skctl(env, "apply", "mypreset", "-s", "review", "-a", "universal").returncode == 0
+    make_skill(env["proj"] / ".claude/skills", "tdd")
+
+    result = skctl(env, "status", "--json")
+
+    assert result.returncode == 0, result.stderr
+    folders = json.loads(result.stdout)["disk_folders"]
+    assert folders[".agents/skills"]["tdd"]["origin"] == "copy → mypreset"
+    assert folders[".agents/skills"]["review"]["origin"] == "link → mypreset"
+    assert folders[".claude/skills"]["tdd"]["origin"] == "standalone"
+
+
+def test_resync_keeps_previous_copy_when_copying_fails(env):
+    source = env["presets"] / "mypreset/.agents/skills/tdd"
+    guide = source / "guide.md"
+    guide.write_text("Working guide\n", encoding="utf-8")
+    args = ("apply", "mypreset", "-a", "universal", "-s", "tdd", "--copy")
+    assert skctl(env, *args).returncode == 0
+    previous_record = record(env)
+    guide.unlink()
+    guide.symlink_to("missing.md")
+    (source / "SKILL.md").write_text("# Updated skill\n", encoding="utf-8")
+
+    result = skctl(env, "apply", "--resync")
+
+    installed = env["proj"] / ".agents/skills/tdd"
+    assert result.returncode != 0
+    assert (installed / "guide.md").read_text(encoding="utf-8") == "Working guide\n"
+    assert (installed / "SKILL.md").read_text(encoding="utf-8") == "# tdd\n"
+    assert record(env) == previous_record
+    assert list(installed.parent.iterdir()) == [installed]
+    guide.unlink()
+    assert skctl(env, "apply", "--resync").returncode == 0
+    assert (installed / "SKILL.md").read_text(encoding="utf-8") == "# Updated skill\n"
+
+
+def test_apply_records_successful_copies_when_a_later_skill_fails(env):
+    source = env["presets"] / "mypreset/.agents/skills/tdd"
+    (source / "guide.md").symlink_to("missing.md")
+
+    result = skctl(env, "apply", "mypreset", "-a", "universal", "--copy")
+
+    target = env["proj"] / ".agents/skills"
+    assert result.returncode != 0
+    assert (target / "review/SKILL.md").is_file()
+    assert not (target / "tdd").exists()
+    assert record(env)["mypreset"]["copies"] == [".agents/skills/review"]
+
+
+@pytest.mark.parametrize("rollback_fails", [False, True])
+def test_copy_publish_failure_preserves_previous_files(env, monkeypatch, rollback_fails):
+    from skill_ctl.core.linker import apply_skills
+
+    source = env["presets"] / "mypreset/.agents/skills/tdd"
+    previous = make_skill(env["proj"] / ".agents/skills", "tdd")
+    (previous / "notes.md").write_text("Local notes\n", encoding="utf-8")
+    rename = Path.rename
+
+    def fail_publish(path, target):
+        if path.parent.name.startswith(".skctl-apply-") or (
+            rollback_fails and path.parent.name.startswith(".skctl-backup-")
+        ):
+            raise PermissionError("rename failed")
+        return rename(path, target)
+
+    monkeypatch.setattr(Path, "rename", fail_publish)
+    result = apply_skills(env["proj"], {"tdd": source}, [".agents/skills"], copy=True, force=True)
+
+    assert not result.applied
+    assert result.failure is not None
+    if rollback_fails:
+        (backup,) = previous.parent.glob(".skctl-backup-*/tdd")
+        assert str(backup) in str(result.failure[1])
+        assert not previous.exists()
+    else:
+        backup = previous
+        assert not list(previous.parent.glob(".skctl-backup-*"))
+    assert (backup / "notes.md").read_text(encoding="utf-8") == "Local notes\n"
+
+
 @pytest.mark.parametrize("global_apply", [False, True])
 def test_replacing_a_presets_last_skill_removes_its_stale_record(env, global_apply):
     flags = ["-g"] if global_apply else []
@@ -860,6 +966,7 @@ def test_create_on_an_existing_preset_does_not_ask_again(env):
 def test_add_picker_excludes_a_skill_already_in_the_target(env, monkeypatch):
     sys.path.insert(0, str(REPO_ROOT))
     from skill_ctl import presets as presets_mod
+    from skill_ctl.ui import prompts
 
     monkeypatch.setattr(presets_mod, "PRESETS_DIR", env["presets"])
 
@@ -877,7 +984,7 @@ def test_add_picker_excludes_a_skill_already_in_the_target(env, monkeypatch):
         seen["labels"] = labels
         return [labels[0]]
 
-    monkeypatch.setattr(presets_mod, "prompt_skills", choose)
+    monkeypatch.setattr(prompts, "prompt_skills", choose)
 
     presets_mod.offer_add_after_create("newpreset", preset_dir, {"prompts": {}})
 
@@ -1124,7 +1231,7 @@ def test_npx_args_target_skills_dir_and_repeat_skill_flags(env, monkeypatch):
     """`npx skills add` ignores skills listed in a skills-lock.json beside them, and
     matches nothing for a comma list - so point at the skills dir, one flag per name."""
     sys.path.insert(0, str(REPO_ROOT))
-    from skill_ctl import presets as presets_mod
+    from skill_ctl.commands import preset_apply as presets_mod
 
     preset = env["presets"] / "mypreset"
     (preset / "skills-lock.json").write_text('{"version": 1, "skills": {"tdd": {}}}\n')
@@ -1208,7 +1315,7 @@ def record(env) -> dict:
 def test_npx_apply_records_what_landed(env, monkeypatch):
     """Otherwise unapply, --resync and doctor never learn the project has them."""
     sys.path.insert(0, str(REPO_ROOT))
-    from skill_ctl import presets as presets_mod
+    from skill_ctl.commands import preset_apply as presets_mod
 
     npx_stub(env, presets_mod, monkeypatch, [(".agents/skills", "tdd")])
     with pytest.raises(SystemExit):
@@ -1224,7 +1331,7 @@ def test_npx_apply_finds_an_agent_directory_skctl_does_not_map(env, monkeypatch)
     """`npx skills --agent goose` installs into .goose/skills; upstream knows a dozen
     agents skctl does not, so what is on disk decides, not a hardcoded list."""
     sys.path.insert(0, str(REPO_ROOT))
-    from skill_ctl import presets as presets_mod
+    from skill_ctl.commands import preset_apply as presets_mod
 
     npx_stub(env, presets_mod, monkeypatch, [(".goose/skills", "review")])
     with pytest.raises(SystemExit):
@@ -1241,7 +1348,7 @@ def test_npx_apply_finds_an_agent_directory_skctl_does_not_map(env, monkeypatch)
 
 def test_npx_apply_does_not_claim_a_skill_that_was_already_there(env, monkeypatch):
     sys.path.insert(0, str(REPO_ROOT))
-    from skill_ctl import presets as presets_mod
+    from skill_ctl.commands import preset_apply as presets_mod
 
     mine = make_skill(env["proj"] / ".agents" / "skills", "review")
     (mine / "SKILL.md").write_text("# hand-installed\n", encoding="utf-8")
@@ -1256,7 +1363,7 @@ def test_npx_apply_does_not_claim_a_skill_that_was_already_there(env, monkeypatc
 def test_npx_apply_notices_a_symlink_it_replaced_with_a_copy(env, monkeypatch):
     """The case that left a stale 'symlink' record: apply, then apply --npx."""
     sys.path.insert(0, str(REPO_ROOT))
-    from skill_ctl import presets as presets_mod
+    from skill_ctl.commands import preset_apply as presets_mod
 
     npx_stub(env, presets_mod, monkeypatch, [(".agents/skills", "tdd")])
     presets_mod.link_skills(
@@ -1293,7 +1400,7 @@ def test_missing_npx_reports_clearly(env):
 def test_apply_falls_back_to_copy_when_symlinks_fail(env, monkeypatch):
     """Windows refuses symlinks without Developer Mode; apply must still work."""
     sys.path.insert(0, str(REPO_ROOT))
-    from skill_ctl import presets as presets_mod
+    from skill_ctl.commands import preset_apply as presets_mod
 
     def no_symlinks(self, target, target_is_directory=False):
         raise OSError(1314, "A required privilege is not held by the client")
@@ -1660,7 +1767,7 @@ def test_presets_edit_interactive_menu_done(env, monkeypatch):
 
 
 def test_apply_interactive_destination_prompt_global(env, monkeypatch):
-    from skill_ctl import presets as presets_mod
+    from skill_ctl.commands import preset_apply as presets_mod
 
     monkeypatch.setattr(presets_mod, "PRESETS_DIR", env["presets"])
     monkeypatch.setattr(presets_mod, "load_config", lambda: {})
@@ -1679,7 +1786,7 @@ def test_apply_interactive_destination_prompt_global(env, monkeypatch):
 
 
 def test_apply_confirmation_declined(env, monkeypatch):
-    from skill_ctl import presets as presets_mod
+    from skill_ctl.commands import preset_apply as presets_mod
 
     monkeypatch.setattr(presets_mod, "PRESETS_DIR", env["presets"])
     monkeypatch.setattr(presets_mod.sys.stdin, "isatty", lambda: True)
@@ -1693,7 +1800,7 @@ def test_apply_confirmation_declined(env, monkeypatch):
 
 
 def test_unapply_confirmation_declined(env, monkeypatch):
-    from skill_ctl import presets as presets_mod
+    from skill_ctl.commands import preset_apply as presets_mod
 
     monkeypatch.setattr(presets_mod, "PRESETS_DIR", env["presets"])
     monkeypatch.chdir(env["proj"])
@@ -1747,7 +1854,7 @@ def test_unapply_global_with_skill_filter(env):
 
 
 def test_unapply_interactive_destination_prompt_global(env, monkeypatch):
-    from skill_ctl import presets as presets_mod
+    from skill_ctl.commands import preset_apply as presets_mod
 
     monkeypatch.setattr(presets_mod, "PRESETS_DIR", env["presets"])
     monkeypatch.setattr(Path, "home", lambda: env["home"])

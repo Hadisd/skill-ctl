@@ -19,7 +19,7 @@ def _make_skill(root: Path, name: str, text: str = "# skill\n") -> Path:
 
 
 def test_apply_and_unapply_succeed_under_symlinked_project_root(tmp_path, monkeypatch):
-    from skill_ctl import presets as presets_mod
+    from skill_ctl.commands import preset_apply as presets_mod
     from skill_ctl.core import registry
     from skill_ctl.core.linker import apply_skills
 
@@ -70,7 +70,7 @@ def test_apply_and_unapply_succeed_under_symlinked_project_root(tmp_path, monkey
 
 
 def test_unapply_does_not_steal_unrelated_or_other_preset_skills(tmp_path, monkeypatch):
-    from skill_ctl import presets as presets_mod
+    from skill_ctl.commands import preset_apply as presets_mod
     from skill_ctl.core import registry
 
     presets_dir = tmp_path / "presets"
@@ -113,8 +113,8 @@ def test_unapply_does_not_steal_unrelated_or_other_preset_skills(tmp_path, monke
 
 
 def test_local_search_with_preset_filter_applies_to_project(tmp_path, monkeypatch):
-    from skill_ctl import presets as presets_mod
     from skill_ctl import search as search_mod
+    from skill_ctl.commands import preset_apply as presets_mod
     from skill_ctl.core import registry
 
     presets_dir = tmp_path / "presets"
@@ -220,8 +220,8 @@ def test_doctor_fix_keeps_mixed_copy_record_and_preserves_newly_indexed_clone(
 ):
     import shutil
 
-    from skill_ctl import presets as presets_mod
     from skill_ctl.commands import doctor as doctor_mod
+    from skill_ctl.commands import preset_apply as presets_mod
     from skill_ctl.core import registry
 
     presets_dir = tmp_path / "presets"
@@ -260,7 +260,7 @@ def test_doctor_fix_keeps_mixed_copy_record_and_preserves_newly_indexed_clone(
 
 
 def test_apply_all_presets_forwards_skill_and_skips_prompt_preset(tmp_path, monkeypatch):
-    from skill_ctl import presets as presets_mod
+    from skill_ctl.commands import preset_apply as presets_mod
     from skill_ctl.core import registry
 
     presets_dir = tmp_path / "presets"
@@ -502,7 +502,7 @@ def test_preset_import_github_and_atomic_replace_safeguards(tmp_path, monkeypatc
 def test_restore_global_skills_updates_symlinked_dir_and_replaces_file_collision(
     tmp_path, monkeypatch
 ):
-    from skill_ctl.commands import backup as backup_mod
+    from skill_ctl.core import global_skills as backup_mod
 
     home = tmp_path / "home"
     base_dir = home / ".skill-ctl"
@@ -617,6 +617,7 @@ def test_search_global_only_and_alt_x_cleanup(tmp_path, monkeypatch):
 
 
 def test_cli_flags_update_concurrency_single_preset_and_rename_cache(tmp_path, monkeypatch):
+    from skill_ctl.commands import preset_apply
     from skill_ctl.commands import presets as presets_mod
     from skill_ctl.commands import skills as skills_mod
     from skill_ctl.core import config as cfg
@@ -680,10 +681,11 @@ def test_cli_flags_update_concurrency_single_preset_and_rename_cache(tmp_path, m
     shutil.rmtree(presets_dir / "two")
     proj = tmp_path / "proj"
     proj.mkdir()
-    monkeypatch.setattr(presets_mod.sys.stdin, "isatty", lambda: True)
-    monkeypatch.setattr(presets_mod, "prompt_apply_destination", lambda *a: "1")
-    monkeypatch.setattr(presets_mod, "choose_skills", lambda *a: ["s1"])
-    presets_mod.apply(pick_skills=True, project=str(proj), yes=True)
+    monkeypatch.setattr(preset_apply, "PRESETS_DIR", presets_dir)
+    monkeypatch.setattr(preset_apply.sys.stdin, "isatty", lambda: True)
+    monkeypatch.setattr(preset_apply, "prompt_apply_destination", lambda *a: "1")
+    monkeypatch.setattr(preset_apply, "choose_skills", lambda *a: ["s1"])
+    preset_apply.apply(pick_skills=True, project=str(proj), yes=True)
     assert not (presets_dir / "default").exists()
     assert (proj / ".agents" / "skills" / "s1").is_symlink()
 

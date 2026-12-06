@@ -5,10 +5,16 @@ from typing import Annotated, Optional
 
 import typer
 
+from skill_ctl.commands.preset_paths import preset_path
 from skill_ctl.config import all_target_dirs, load_config
 from skill_ctl.linker import prune_empty_dirs
-from skill_ctl.presets import preset_path
-from skill_ctl.registry import load_applied, presets_for, save_applied, write_project_file
+from skill_ctl.registry import (
+    has_recorded_copies,
+    load_applied,
+    presets_for,
+    save_applied,
+    write_project_file,
+)
 from skill_ctl.ui import console, print_header, print_success, print_warn
 
 
@@ -93,10 +99,7 @@ def doctor(
         # copies are real directories, which only `unapply --force` should remove,
         # so the record of them has to stay until it does.
         stranded_copies = [
-            name
-            for name in missing_presets
-            if (recorded.get(name) or {}).get("mode") == "copy"
-            or bool((recorded.get(name) or {}).get("copies"))
+            name for name in missing_presets if has_recorded_copies(recorded.get(name) or {})
         ]
         for name in missing_presets:
             if name in stranded_copies:
