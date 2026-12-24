@@ -1167,21 +1167,6 @@ def prune_cache(
         pass
 
 
-def clear_cache() -> int:
-    """Remove all cached files in ~/.skill-ctl/cache/ and return count of deleted files."""
-    if not CACHE_DIR.exists():
-        return 0
-    count = 0
-    for p in list(CACHE_DIR.rglob("*.json")):
-        if p.is_file():
-            try:
-                p.unlink(missing_ok=True)
-                count += 1
-            except OSError:
-                pass
-    return count
-
-
 def detail_lines(data: dict) -> list[str]:
     metadata = data.get("metadata", {})
     lines = [

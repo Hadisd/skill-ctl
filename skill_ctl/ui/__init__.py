@@ -31,7 +31,6 @@ _LAZY_EXPORTS = {
     },
     "ALL_PRESETS": ("skill_ctl.constants", "ALL_PRESETS"),
     "Prompt": ("rich.prompt", "Prompt"),
-    "prompt_add_source": ("skill_ctl.ui.prompts", "prompt_add_source"),
     "prompt_apply_destination": ("skill_ctl.ui.prompts", "prompt_apply_destination"),
     "prompt_apply_type": ("skill_ctl.ui.prompts", "prompt_apply_type"),
     "prompt_destination": ("skill_ctl.ui.prompts", "prompt_destination"),

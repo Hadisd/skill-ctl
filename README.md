@@ -561,6 +561,8 @@ skctl backup push --force
 
 `backup pull` replaces a fresh local `~/.skill-ctl` after confirmation. It stops if the local repository has commits missing from the remote.
 
+`backup pull -g` asks before it replaces or deletes global skills with changes the backup does not hold. Pass `--yes` to discard those changes without asking.
+
 ## Sharing one preset
 
 Exporting writes the preset's files, `skills-lock.json`, and a manifest with its skill list and source metadata. Imports always show their file changes first. An existing preset needs `--replace`, or `--rename` to keep both copies.

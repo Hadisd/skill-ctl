@@ -252,19 +252,6 @@ def test_prune_cache_evicts_old_and_excess_files(tmp_path, monkeypatch):
     assert file2.exists()
 
 
-def test_clear_cache(tmp_path, monkeypatch):
-    cache_root = tmp_path / "clear_test"
-    cache_root.mkdir(parents=True)
-    monkeypatch.setattr(catalog, "CACHE_DIR", cache_root)
-
-    (cache_root / "a.json").write_text("{}", encoding="utf-8")
-    (cache_root / "b.json").write_text("{}", encoding="utf-8")
-
-    cleared = catalog.clear_cache()
-    assert cleared == 2
-    assert len(list(cache_root.rglob("*.json"))) == 0
-
-
 def test_get_github_token_from_env(monkeypatch):
     monkeypatch.setattr(catalog, "_GH_TOKEN_CACHE", None)
     monkeypatch.setenv("GITHUB_TOKEN", "token_env_123")

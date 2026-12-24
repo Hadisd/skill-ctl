@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Annotated, Optional
 
 import typer
-from rich.syntax import Syntax
 
 from skill_ctl.archive import file_digest
 from skill_ctl.config import load_config, valid_preset_name
@@ -213,6 +212,8 @@ def diff_presets(
             if patch:
                 for m in details["modified"]:
                     if m.get("diff"):
+                        from rich.syntax import Syntax
+
                         console.print(Syntax("".join(m["diff"]), "diff"))
 
     if exit_code and has_diff:
@@ -367,6 +368,8 @@ def diff_cmd(
             if patch:
                 for m in details["modified"]:
                     if m.get("diff"):
+                        from rich.syntax import Syntax
+
                         console.print(Syntax("".join(m["diff"]), "diff"))
 
     if exit_code and has_diff:

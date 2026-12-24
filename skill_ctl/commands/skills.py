@@ -804,7 +804,7 @@ def info(
     else:
         canonical_dir = Path(global_data["path"]).resolve()
 
-    canonical_name, description, updated_at = parse_skill_meta(canonical_dir)
+    _, description, updated_at = parse_skill_meta(canonical_dir)
     if not description and (canonical_dir / "SKILL.md").is_file():
         try:
             content = (canonical_dir / "SKILL.md").read_text(encoding="utf-8", errors="replace")

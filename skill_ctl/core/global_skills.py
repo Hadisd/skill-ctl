@@ -135,10 +135,18 @@ def _dir_digest(root: Path) -> str:
     ignored = {".git", "node_modules", "__pycache__", ".DS_Store"}
     digest = hashlib.sha256()
     resolved_root = root.resolve()
-    for path in sorted(root.rglob("*")):
-        rel = path.relative_to(root)
-        if any(part in ignored or part.endswith(".pyc") for part in rel.parts):
-            continue
+    found: list[Path] = []
+    for directory, dirs, names in os.walk(root):
+        # Prune ignored folders before descending; node_modules alone can hold thousands of files.
+        dirs[:] = [name for name in dirs if name not in ignored and not name.endswith(".pyc")]
+        parent = Path(directory).relative_to(root)
+        found += [parent / name for name in dirs if os.path.islink(os.path.join(directory, name))]
+        found += [
+            parent / name for name in names if name not in ignored and not name.endswith(".pyc")
+        ]
+    # Path order is part of the digest, which is compared with ones saved on disk.
+    for rel in sorted(found):
+        path = root / rel
         if link_escapes(path, resolved_root):
             continue
         if path.is_symlink():
@@ -163,6 +171,13 @@ def _copy_skill(source: Path, destination: Path, ignore=None) -> None:
         print_warn(
             f"Skipped symlink leaving the skill folder: {destination.name}/{link.as_posix()}"
         )
+
+
+def _digest_once(path: Path, seen: dict[Path, str]) -> str:
+    """Digest *path*, reusing *seen* when several agent folders link to the same skill."""
+    if path not in seen:
+        seen[path] = _dir_digest(path)
+    return seen[path]
 
 
 def _dirs_differ(left: Path, right: Path) -> bool:
@@ -200,11 +215,25 @@ def global_sync_entries() -> set[tuple[str, str]]:
 
 
 def _remember_global_skills(config: Optional[dict] = None) -> None:
+    """Record the installed copies of backed-up skills as this device's sync baseline.
+
+    Sync deletes a recorded skill once the backup no longer has it, so a skill that
+    exists only on this device must stay out of the record.
+    """
     state = _global_sync_state()
     local_by_dir = collect_local_global_skills_by_dir(config)
+    home = Path.home()
+    # One agent folder may be a link to another; both then hold the same skills.
+    backed_up: dict[Path, set[str]] = {}
+    for directory, skills in backed_up_global_skills_by_dir().items():
+        backed_up.setdefault((home / directory).resolve(), set()).update(skills)
+    digests: dict[Path, str] = {}
     for directory in _global_rel_dirs(config):
+        names = backed_up.get((home / directory).resolve(), set())
         state[directory] = {
-            name: _dir_digest(path) for name, path in local_by_dir.get(directory, {}).items()
+            name: _digest_once(path, digests)
+            for name, path in local_by_dir.get(directory, {}).items()
+            if name in names
         }
     BASE_DIR.mkdir(parents=True, exist_ok=True)
     path = BASE_DIR / "global-sync.json"
@@ -220,12 +249,13 @@ def _global_skill_changes(
     staged_by_dir = backed_up_global_skills_by_dir()
     baseline = _global_sync_state() if sync else {}
     changes = []
+    digests: dict[Path, str] = {}
     for directory in sorted(_global_rel_dirs(config)):
         local = local_by_dir.get(directory, {})
         staged = staged_by_dir.get(directory, {})
         previous = baseline.get(directory, {})
         for name in sorted(set(local) | set(staged) | set(previous)):
-            local_digest = _dir_digest(local[name]) if name in local else None
+            local_digest = _digest_once(local[name], digests) if name in local else None
             staged_digest = _dir_digest(staged[name]) if name in staged else None
             if sync:
                 previous_digest = previous.get(name)
@@ -248,9 +278,21 @@ def uncommitted_global_changes(config: Optional[dict] = None, sync: bool = False
     ]
 
 
-def stage_global_skills(
-    config: Optional[dict] = None, sync: bool = False
-) -> tuple[list[str], list[str]]:
+def unsaved_global_paths(
+    removed_entries: set[tuple[str, str]], config: Optional[dict] = None
+) -> list[Path]:
+    """Local global skills a restore would replace or delete without any backup of them."""
+    entries = backed_up_global_entries() | removed_entries
+    home = Path.home()
+    edited = [
+        home / directory / name
+        for _, directory, name, local in _global_skill_changes(config, sync=True)
+        if local is not None and (directory, name) in entries
+    ]
+    return sorted({*edited, *global_path_conflicts(entries)})
+
+
+def stage_global_skills(config: Optional[dict] = None, sync: bool = False) -> None:
     """Mirror standalone global skills across all agent directories into ~/.skill-ctl/global.
 
     Only folders listed in this device's global_skill_dirs are touched, so a device
@@ -270,13 +312,9 @@ def stage_global_skills(
         )
         raise SystemExit(1)
     global_root = BASE_DIR / "global"
-    removed_names: set[str] = set()
     ignore_patterns = shutil.ignore_patterns(
         ".git", "node_modules", "__pycache__", ".DS_Store", "*.pyc"
     )
-    all_local_names = {
-        name for skills in collect_local_global_skills_by_dir(config).values() for name in skills
-    }
     for action, directory, name, src_path in changes:
         dst_path = global_root / directory / name
         if dst_path.is_symlink():
@@ -284,7 +322,6 @@ def stage_global_skills(
         elif dst_path.exists():
             shutil.rmtree(dst_path)
         if action == "D":
-            removed_names.add(name)
             prune_empty_dirs(dst_path.parent, global_root)
         else:
             dst_path.parent.mkdir(parents=True, exist_ok=True)
@@ -327,11 +364,16 @@ def stage_global_skills(
 
     if not sync:
         _remember_global_skills(config)
-    return sorted(all_local_names), sorted(removed_names - all_local_names)
+
+
+def _is_matching_link(dst: Path, src: Path, presets_dir: Path) -> bool:
+    """Whether *dst* links to a skill kept elsewhere that already matches the backup."""
+    return (
+        dst.is_dir() and not _links_into_presets(dst, presets_dir) and not _dirs_differ(src, dst)
+    )
 
 
 def restore_global_skills(
-    removed_names: Optional[set[str]] = None,
     force: bool = False,
     config: Optional[dict] = None,
     removed_entries: Optional[set[tuple[str, str]]] = None,
@@ -346,15 +388,9 @@ def restore_global_skills(
         if rel_dir in configured
     }
 
-    # Handle explicit per-directory or skill-name removals
     entries_to_remove: set[tuple[str, str]] = {
         entry for entry in (removed_entries or ()) if entry[0] in configured
     }
-    if removed_names:
-        for rel_dir in _global_rel_dirs(config):
-            for name in removed_names:
-                entries_to_remove.add((rel_dir, name))
-
     if entries_to_remove:
         agents_root_resolved = (home / ".agents" / "skills").resolve()
         for rel_dir, name in sorted(entries_to_remove):
@@ -400,6 +436,9 @@ def restore_global_skills(
                         f"Kept existing preset link ~/.agents/skills/{name} (use --force to replace)"
                     )
                     continue
+                if _is_matching_link(dst, src_path, presets_dir):
+                    restored_names.add(name)
+                    continue
                 dst.unlink()
             elif dst.exists():
                 if dst.is_dir() and not _dirs_differ(src_path, dst):
@@ -433,6 +472,9 @@ def restore_global_skills(
                             f"Kept existing preset link ~/{rel_dir}/{name} (use --force to replace)"
                         )
                         continue
+                    if _is_matching_link(dst, src_path, presets_dir):
+                        restored_names.add(name)
+                        continue
                     dst.unlink()
                 elif dst.exists():
                     if dst.is_dir() and not _dirs_differ(src_path, dst):
@@ -455,6 +497,9 @@ def restore_global_skills(
                     print_warn(
                         f"Kept existing preset link ~/{rel_dir}/{name} (use --force to replace)"
                     )
+                    continue
+                if _is_matching_link(dst, src_path, presets_dir):
+                    restored_names.add(name)
                     continue
                 dst.unlink()
             elif dst.exists():

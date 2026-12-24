@@ -520,3 +520,126 @@ def test_global_sync_state_cannot_delete_parent_paths(tmp_path, remote):
     )
     run(first, "sync", "-g")
     assert private.read_text() == "Keep this file\n"
+
+
+def test_global_sync_keeps_skills_that_were_only_ever_local_at_restore(tmp_path, remote):
+    first, second = pair(tmp_path, remote)
+    global_skill(first, "shared")
+    run(first, "sync", "-g")
+    draft = global_skill(second, "draft", "# Never backed up\n")
+    run(second, "backup", "pull", "-g", "-y")
+
+    run(second, "sync", "-g")
+    assert draft.read_text(encoding="utf-8") == "# Never backed up\n"
+    run(first, "sync", "-g")
+    assert (Path(first["HOME"]) / ".agents/skills/draft/SKILL.md").is_file()
+
+
+def test_global_sync_ignores_a_baseline_naming_skills_never_backed_up(tmp_path, remote):
+    """Versions up to 0.2.10 recorded local-only skills as synced."""
+    from skill_ctl.core.global_skills import _dir_digest
+
+    first, _ = pair(tmp_path, remote)
+    draft = global_skill(first, "draft", "# Never backed up\n")
+    (base(first) / "global-sync.json").write_text(
+        json.dumps({".agents/skills": {"draft": _dir_digest(draft.parent)}}), encoding="utf-8"
+    )
+    run(first, "sync", "-g")
+    assert draft.is_file()
+    run(first, "sync", "-g")
+    assert git(first, "ls-files", "global/.agents/skills/draft/SKILL.md")
+
+
+def test_global_sync_does_not_upload_extra_copies_through_a_linked_agent_folder(tmp_path, remote):
+    first, second = pair(tmp_path, remote)
+    agents = Path(second["HOME"]) / ".agents/skills"
+    agents.mkdir(parents=True)
+    claude = Path(second["HOME"]) / ".claude/skills"
+    claude.parent.mkdir()
+    claude.symlink_to(agents, target_is_directory=True)
+    global_skill(first, "shared")
+    run(first, "sync", "-g")
+    run(second, "sync", "-g")
+    run(second, "sync", "-g")
+    assert (claude / "shared/SKILL.md").is_file()
+    assert git(second, "ls-files", "global/.claude") == ""
+
+
+def test_global_sync_keeps_links_to_skills_stored_elsewhere(tmp_path, remote):
+    first, second = pair(tmp_path, remote)
+    home = Path(first["HOME"])
+    source = home / "dev/mine/SKILL.md"
+    source.parent.mkdir(parents=True)
+    source.write_text("# mine\n", encoding="utf-8")
+    links = [home / rel / "mine" for rel in (".agents/skills", ".claude/skills")]
+    for link in links:
+        link.parent.mkdir(parents=True)
+        link.symlink_to(source.parent, target_is_directory=True)
+
+    run(first, "sync", "-g")
+    assert all(link.is_symlink() and link.resolve() == source.parent for link in links)
+
+    source.write_text("# mine, edited\n", encoding="utf-8")
+    run(first, "sync", "-g")
+    run(second, "sync", "-g")
+    assert all(link.is_symlink() for link in links)
+    installed = Path(second["HOME"]) / ".agents/skills/mine/SKILL.md"
+    assert installed.read_text(encoding="utf-8") == "# mine, edited\n"
+
+    # A remote edit replaces the link, never the files it points at.
+    installed.write_text("# remote edit\n", encoding="utf-8")
+    run(second, "sync", "-g")
+    run(first, "sync", "-g")
+    assert (links[0] / "SKILL.md").read_text(encoding="utf-8") == "# remote edit\n"
+    assert source.read_text(encoding="utf-8") == "# mine, edited\n"
+
+
+@pytest.mark.parametrize("change", ["edit", "delete"])
+def test_global_restore_requires_approval_to_discard_local_edits(tmp_path, remote, change):
+    import shutil
+
+    first, second = pair(tmp_path, remote)
+    global_skill(first, "shared", "# Original\n")
+    run(first, "sync", "-g")
+    run(second, "sync", "-g")
+    if change == "edit":
+        global_skill(first, "shared", "# Remote edit\n")
+    else:
+        shutil.rmtree(Path(first["HOME"]) / ".agents/skills/shared")
+    run(first, "sync", "-g")
+    local = global_skill(second, "shared", "# Local edit\n")
+
+    output = run(second, "backup", "pull", "-g", ok=False)
+    assert "shared" in output and "--yes" in output
+    assert local.read_text(encoding="utf-8") == "# Local edit\n"
+
+    run(second, "backup", "pull", "-g", "-y")
+    if change == "edit":
+        assert local.read_text(encoding="utf-8") == "# Remote edit\n"
+
+
+def test_global_restore_protects_folders_without_a_skill_file(tmp_path, remote):
+    first, second = pair(tmp_path, remote)
+    global_skill(first, "research")
+    run(first, "sync", "-g")
+    draft = Path(second["HOME"]) / ".agents/skills/research/notes.md"
+    draft.parent.mkdir(parents=True)
+    draft.write_text("Local draft\n", encoding="utf-8")
+
+    assert "research" in run(second, "backup", "pull", "-g", ok=False)
+    assert draft.read_text(encoding="utf-8") == "Local draft\n"
+
+
+def test_global_restore_updates_unedited_skills_without_asking(tmp_path, remote):
+    first, second = pair(tmp_path, remote)
+    global_skill(first, "shared", "# Original\n")
+    run(first, "sync", "-g")
+    run(second, "sync", "-g")
+    local_only = global_skill(second, "local-only")
+    global_skill(first, "shared", "# Updated\n")
+    run(first, "sync", "-g")
+
+    run(second, "backup", "pull", "-g")
+    updated = Path(second["HOME"]) / ".agents/skills/shared/SKILL.md"
+    assert updated.read_text(encoding="utf-8") == "# Updated\n"
+    assert local_only.is_file()

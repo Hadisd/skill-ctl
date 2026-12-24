@@ -27,6 +27,7 @@ from skill_ctl.core.global_skills import (
     restore_global_skills,
     stage_global_skills,
     uncommitted_global_changes,
+    unsaved_global_paths,
 )
 from skill_ctl.ui import console, print_error, print_header, print_success, print_warn
 
@@ -434,8 +435,7 @@ def backup_pull(
             sys.exit(1)
         print_success(f"Restored presets into {BASE_DIR}")
         if include_global:
-            after_entries = backed_up_global_entries()
-            restore_global_skills(removed_entries=before_entries - after_entries, force=force)
+            restore_global(before_entries, yes, force)
         return
 
     if git(["merge", "--ff-only", f"origin/{BRANCH}"]).returncode != 0:
@@ -450,8 +450,34 @@ def backup_pull(
         sys.exit(1)
     print_success("Presets up to date with the backup.")
     if include_global:
-        after_entries = backed_up_global_entries()
-        restore_global_skills(removed_entries=before_entries - after_entries, force=force)
+        restore_global(before_entries, yes, force)
+
+
+def restore_global(before_entries: set[tuple[str, str]], yes: bool, force: bool) -> None:
+    """Install the pulled global skills, asking before it discards unsaved local ones."""
+    removed = before_entries - backed_up_global_entries()
+    unsaved = unsaved_global_paths(removed)
+    if unsaved:
+        print_warn("Restoring replaces or deletes global skills with changes not in the backup:")
+        for path in unsaved:
+            console.print(f"  {path}", markup=False)
+        if not yes:
+            if not sys.stdin.isatty():
+                print_error(
+                    "Global skills were left unchanged; pass --yes to discard these changes."
+                )
+                sys.exit(1)
+            from rich.prompt import Confirm
+
+            try:
+                confirmed = Confirm.ask("Discard these changes?", default=False, console=console)
+            except (EOFError, KeyboardInterrupt):
+                console.print()
+                confirmed = False
+            if not confirmed:
+                print_warn("Global skills were left unchanged.")
+                sys.exit(1)
+    restore_global_skills(removed_entries=removed, force=force)
 
 
 def preview_backup_pull(repo: Optional[str] = None) -> None:

@@ -378,13 +378,6 @@ def prompt_theme(names: list[str], current: str) -> str:
         print_warn(f"Pick a number from 1 to {len(names)}, or a name.")
 
 
-def prompt_add_source() -> str:
-    console.print("[dim]No skill package provided. What do you want to do?[/dim]")
-    console.print("  [choice]1)[/choice] Find on skills.sh")
-    console.print("  [choice]2)[/choice] Pick from presets")
-    return _ask("[bold]Choose an option[/bold]", choices=["1", "2"], default="1")
-
-
 def pick_from_labels(rows: list) -> list:
     """The numbered fallback when the rows span presets, so names need qualifying."""
     labels = [f"{row.get('location', row['preset'])}/{row['skill']}" for row in rows]

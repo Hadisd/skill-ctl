@@ -110,31 +110,3 @@ def print_error(text: str) -> None:
     from rich.markup import escape
 
     _safe_print(err_console, f"[error]✗[/error]  {escape(text)}")
-
-
-# Backward-compatible lazy re-exports
-
-_PROMPT_SYMBOLS = {
-    "ALL_PRESETS",
-    "Prompt",
-    "prompt_add_source",
-    "prompt_apply_type",
-    "prompt_destination",
-    "prompt_new_preset_name",
-    "prompt_preset",
-    "prompt_preset_or_new",
-    "prompt_skills",
-    "prompt_theme",
-}
-
-
-def __getattr__(name: str):
-    if name == "Prompt":
-        from rich.prompt import Prompt
-
-        return Prompt
-    if name in _PROMPT_SYMBOLS:
-        import skill_ctl.prompts as _prompts
-
-        return getattr(_prompts, name)
-    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
