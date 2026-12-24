@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Optional
 
 from skill_ctl.core.archive import copy_skill_tree, file_digest, link_escapes
+from skill_ctl.core.backup_repo import git, has_repo
 from skill_ctl.core.config import load_config
 from skill_ctl.core.constants import BASE_DIR
 from skill_ctl.core.linker import links_into_preset, prune_empty_dirs, prune_lockfile
@@ -109,6 +110,30 @@ def backed_up_global_entries() -> set[tuple[str, str]]:
         for rel_dir, skills in backed_up_global_skills_by_dir().items()
         for name in skills
     }
+
+
+def global_entries(paths: list[str]) -> set[tuple[str, str]]:
+    """The (agent folder, skill name) pairs among backup repository paths."""
+    entries = set()
+    for path in paths:
+        if path.startswith("global/") and path.endswith("/SKILL.md"):
+            skill_path = path.removeprefix("global/").removesuffix("/SKILL.md")
+            directory, _, name = skill_path.rpartition("/")
+            if directory:
+                entries.add((directory, name))
+    return entries
+
+
+def ever_backed_up_global_entries() -> set[tuple[str, str]]:
+    """Every global skill in the backup's history, including ones deleted since."""
+    if not has_repo():
+        return set()
+    log = ["log", "--all", "--full-history", "--no-renames", "--format=", "--name-only", "-z"]
+    result = git([*log, "--", "global"], capture=True)
+    if result.returncode != 0:
+        console.print((result.stderr or result.stdout).rstrip(), markup=False)
+        raise SystemExit(1)
+    return global_entries(result.stdout.split("\0"))
 
 
 def global_path_conflicts(entries: set[tuple[str, str]]) -> list[Path]:
@@ -214,26 +239,41 @@ def global_sync_entries() -> set[tuple[str, str]]:
     }
 
 
-def _remember_global_skills(config: Optional[dict] = None) -> None:
+def _names_by_real_dir(
+    entries: set[tuple[str, str]], config: Optional[dict] = None
+) -> dict[Path, set[str]]:
+    """Skill names per real folder: agent folders that link to one another share their skills."""
+    home = Path.home()
+    configured = set(_global_rel_dirs(config))
+    names: dict[Path, set[str]] = {}
+    for directory, name in entries:
+        if directory in configured:
+            names.setdefault((home / directory).resolve(), set()).add(name)
+    return names
+
+
+def _remember_global_skills(config: Optional[dict] = None, keep_removed: bool = False) -> None:
     """Record the installed copies of backed-up skills as this device's sync baseline.
 
     Sync deletes a recorded skill once the backup no longer has it, so a skill that
-    exists only on this device must stay out of the record.
+    exists only on this device must stay out of the record. *keep_removed* retains
+    the records of installed skills the backup deleted, for the next sync to remove.
     """
     state = _global_sync_state()
     local_by_dir = collect_local_global_skills_by_dir(config)
     home = Path.home()
-    # One agent folder may be a link to another; both then hold the same skills.
-    backed_up: dict[Path, set[str]] = {}
-    for directory, skills in backed_up_global_skills_by_dir().items():
-        backed_up.setdefault((home / directory).resolve(), set()).update(skills)
+    backed_up = _names_by_real_dir(backed_up_global_entries(), config)
     digests: dict[Path, str] = {}
     for directory in _global_rel_dirs(config):
         names = backed_up.get((home / directory).resolve(), set())
-        state[directory] = {
-            name: _digest_once(path, digests)
-            for name, path in local_by_dir.get(directory, {}).items()
-            if name in names
+        local = local_by_dir.get(directory, {})
+        removed = {
+            name: digest
+            for name, digest in state.get(directory, {}).items()
+            if keep_removed and name in local and name not in names
+        }
+        state[directory] = removed | {
+            name: _digest_once(path, digests) for name, path in local.items() if name in names
         }
     BASE_DIR.mkdir(parents=True, exist_ok=True)
     path = BASE_DIR / "global-sync.json"
@@ -243,38 +283,54 @@ def _remember_global_skills(config: Optional[dict] = None) -> None:
 
 
 def _global_skill_changes(
-    config: Optional[dict] = None, sync: bool = False
+    config: Optional[dict] = None,
 ) -> list[tuple[str, str, str, Optional[Path]]]:
+    """Changes made on this device since it last installed or uploaded global skills.
+
+    A skill that only differs because the backup moved on is not a change. "C" marks
+    one changed on both sides.
+    """
+    home = Path.home()
     local_by_dir = collect_local_global_skills_by_dir(config)
     staged_by_dir = backed_up_global_skills_by_dir()
-    baseline = _global_sync_state() if sync else {}
+    baseline = _global_sync_state()
+    staged_names = _names_by_real_dir(backed_up_global_entries(), config)
+    ever_backed_up: Optional[dict[Path, set[str]]] = None
     changes = []
     digests: dict[Path, str] = {}
     for directory in sorted(_global_rel_dirs(config)):
         local = local_by_dir.get(directory, {})
         staged = staged_by_dir.get(directory, {})
         previous = baseline.get(directory, {})
+        real_dir = (home / directory).resolve()
         for name in sorted(set(local) | set(staged) | set(previous)):
+            if name not in staged and name in staged_names.get(real_dir, ()):
+                continue  # Backed up under the agent folder this one links to.
             local_digest = _digest_once(local[name], digests) if name in local else None
             staged_digest = _dir_digest(staged[name]) if name in staged else None
-            if sync:
-                previous_digest = previous.get(name)
-                if local_digest == previous_digest:
-                    continue
-                if staged_digest not in (previous_digest, local_digest):
-                    changes.append(("C", directory, name, local.get(name)))
-                    continue
+            previous_digest = previous.get(name)
+            if previous_digest and name in local and name not in staged:
+                # Versions up to 0.2.10 also recorded skills the backup never held.
+                if ever_backed_up is None:
+                    ever_backed_up = _names_by_real_dir(ever_backed_up_global_entries(), config)
+                if name not in ever_backed_up.get(real_dir, ()):
+                    previous_digest = None
+            if local_digest == previous_digest:
+                continue
+            if staged_digest not in (previous_digest, local_digest):
+                changes.append(("C", directory, name, local.get(name)))
+                continue
             if local_digest != staged_digest:
                 action = "D" if name not in local else ("A" if name not in staged else "M")
                 changes.append((action, directory, name, local.get(name)))
     return changes
 
 
-def uncommitted_global_changes(config: Optional[dict] = None, sync: bool = False) -> list[str]:
-    """Compare local global skills with ~/.skill-ctl/global without modifying disk."""
+def uncommitted_global_changes(config: Optional[dict] = None) -> list[str]:
+    """List this device's global skill changes to back up, without modifying disk."""
     return [
         f"{action}\tglobal/{directory}/{name}"
-        for action, directory, name, _ in _global_skill_changes(config, sync)
+        for action, directory, name, _ in _global_skill_changes(config)
     ]
 
 
@@ -286,25 +342,36 @@ def unsaved_global_paths(
     home = Path.home()
     edited = [
         home / directory / name
-        for _, directory, name, local in _global_skill_changes(config, sync=True)
+        for _, directory, name, local in _global_skill_changes(config)
         if local is not None and (directory, name) in entries
     ]
     return sorted({*edited, *global_path_conflicts(entries)})
 
 
-def stage_global_skills(config: Optional[dict] = None, sync: bool = False) -> None:
-    """Mirror standalone global skills across all agent directories into ~/.skill-ctl/global.
+def stage_global_skills(
+    config: Optional[dict] = None, sync: bool = False, force: bool = False
+) -> None:
+    """Copy this device's global skill changes into ~/.skill-ctl/global.
 
     Only folders listed in this device's global_skill_dirs are touched, so a device
-    with a narrower config never deletes another device's backed-up folders.
-    Sync compares local changes with this device's last installed snapshot.
+    with a narrower config never deletes another device's backed-up folders. Skills
+    another device added or edited stay as they are until this device installs them.
+    *force* settles conflicts with the local copy. *sync* leaves recording the
+    baseline to the restore that follows.
     """
-    changes = _global_skill_changes(config, sync)
+    changes = _global_skill_changes(config)
+    if force:
+        changes = [
+            ("D" if local is None else "M", directory, name, local)
+            if action == "C"
+            else (action, directory, name, local)
+            for action, directory, name, local in changes
+        ]
     conflicts = [
         f"global/{directory}/{name}" for action, directory, name, _ in changes if action == "C"
     ]
     if conflicts:
-        print_error("Global skills changed both locally and in the backup; sync stopped.")
+        print_error("Global skills changed both locally and in the backup; nothing was uploaded.")
         for path in conflicts:
             console.print(f"  {path}", markup=False)
         print_warn(
@@ -338,7 +405,7 @@ def stage_global_skills(config: Optional[dict] = None, sync: bool = False) -> No
                 raw = json.loads(lock_path.read_text(encoding="utf-8"))
                 if isinstance(raw, dict) and isinstance(raw.get("skills"), dict):
                     entries = raw["skills"]
-                    if sync and lock_path == home_lock:
+                    if lock_path == home_lock:
                         entries = {
                             name: value
                             for name, value in entries.items()
@@ -363,14 +430,12 @@ def stage_global_skills(config: Optional[dict] = None, sync: bool = False) -> No
         shutil.rmtree(global_root, ignore_errors=True)
 
     if not sync:
-        _remember_global_skills(config)
+        _remember_global_skills(config, keep_removed=True)
 
 
 def _is_matching_link(dst: Path, src: Path, presets_dir: Path) -> bool:
     """Whether *dst* links to a skill kept elsewhere that already matches the backup."""
-    return (
-        dst.is_dir() and not _links_into_presets(dst, presets_dir) and not _dirs_differ(src, dst)
-    )
+    return dst.is_dir() and not _links_into_presets(dst, presets_dir) and not _dirs_differ(src, dst)
 
 
 def restore_global_skills(

@@ -643,3 +643,131 @@ def test_global_restore_updates_unedited_skills_without_asking(tmp_path, remote)
     updated = Path(second["HOME"]) / ".agents/skills/shared/SKILL.md"
     assert updated.read_text(encoding="utf-8") == "# Updated\n"
     assert local_only.is_file()
+
+
+def installed(env, name="shared"):
+    return Path(env["HOME"]) / ".agents/skills" / name / "SKILL.md"
+
+
+def test_global_push_keeps_skills_this_device_never_installed(tmp_path, remote):
+    first, second = pair(tmp_path, remote)
+    global_skill(first, "shared")
+    run(first, "sync", "-g")
+    run(second, "sync")
+    global_skill(second, "extra")
+    assert "D\tglobal" not in run(second, "backup", "status", "-g")
+    run(second, "backup", "push", "-g")
+    run(first, "sync", "-g")
+    assert installed(first).is_file()
+    assert installed(first, "extra").is_file()
+
+
+def test_global_push_does_not_revert_newer_downloaded_skills(tmp_path, remote):
+    first, second = pair(tmp_path, remote)
+    global_skill(first, "shared", "# v1\n")
+    run(first, "sync", "-g")
+    run(second, "sync", "-g")
+    global_skill(first, "shared", "# v2\n")
+    run(first, "sync", "-g")
+    run(second, "sync")
+    run(second, "backup", "push", "-g")
+    run(first, "sync", "-g")
+    run(second, "sync", "-g")
+    assert installed(first).read_text(encoding="utf-8") == "# v2\n"
+    assert installed(second).read_text(encoding="utf-8") == "# v2\n"
+
+
+def test_global_push_uploads_local_edits_and_deletions(tmp_path, remote):
+    import shutil
+
+    first, second = pair(tmp_path, remote)
+    global_skill(first, "shared", "# v1\n")
+    global_skill(first, "old")
+    run(first, "backup", "push", "-g")
+    run(second, "sync", "-g")
+    global_skill(first, "shared", "# v2\n")
+    shutil.rmtree(installed(first, "old").parent)
+    run(first, "backup", "push", "-g")
+    run(second, "sync", "-g")
+    assert installed(second).read_text(encoding="utf-8") == "# v2\n"
+    assert not installed(second, "old").exists()
+
+
+def test_global_push_does_not_bring_back_a_deleted_skill(tmp_path, remote):
+    import shutil
+
+    first, second = pair(tmp_path, remote)
+    global_skill(first, "shared")
+    run(first, "sync", "-g")
+    run(second, "sync", "-g")
+    shutil.rmtree(installed(first).parent)
+    run(first, "sync", "-g")
+    run(second, "sync")
+    run(second, "backup", "push", "-g")
+    run(second, "sync", "-g")
+    run(first, "sync", "-g")
+    assert git(second, "ls-files", "global") == ""
+    assert not installed(first).exists()
+
+
+def test_global_push_stops_on_conflicts_unless_forced(tmp_path, remote):
+    first, second = pair(tmp_path, remote)
+    global_skill(first, "shared", "# v1\n")
+    global_skill(first, "other")
+    run(first, "sync", "-g")
+    run(second, "sync")
+    local = global_skill(second, "shared", "# mine\n")
+    head = git(second, "rev-parse", "HEAD")
+    assert "global/.agents/skills/shared" in run(second, "backup", "push", "-g", ok=False)
+    assert git(second, "rev-parse", "HEAD") == head
+    assert local.read_text(encoding="utf-8") == "# mine\n"
+
+    run(second, "backup", "push", "-g", "--force", "-y")
+    run(first, "sync", "-g")
+    assert installed(first).read_text(encoding="utf-8") == "# mine\n"
+    assert installed(first, "other").is_file()
+
+
+@pytest.mark.parametrize("command", [("sync", "-g"), ("backup", "push", "-g")])
+def test_global_upload_includes_skills_an_old_baseline_wrongly_lists(tmp_path, remote, command):
+    from skill_ctl.core.global_skills import _dir_digest
+
+    first, _ = pair(tmp_path, remote)
+    draft = global_skill(first, "draft")
+    (base(first) / "global-sync.json").write_text(
+        json.dumps({".agents/skills": {"draft": _dir_digest(draft.parent)}}), encoding="utf-8"
+    )
+    run(first, *command)
+    assert git(first, "ls-files", "global/.agents/skills/draft/SKILL.md")
+
+
+@pytest.mark.parametrize("command", [("sync", "-g"), ("backup", "push", "-g")])
+def test_global_upload_accepts_edits_through_a_linked_agent_folder(tmp_path, remote, command):
+    first, second = pair(tmp_path, remote)
+    agents = Path(second["HOME"]) / ".agents/skills"
+    agents.mkdir(parents=True)
+    claude = Path(second["HOME"]) / ".claude/skills"
+    claude.parent.mkdir()
+    claude.symlink_to(agents, target_is_directory=True)
+    global_skill(first, "shared", "# v1\n")
+    run(first, "sync", "-g")
+    run(second, "sync", "-g")
+    global_skill(second, "shared", "# v2\n")
+    run(second, *command)
+    run(first, "sync", "-g")
+    assert installed(first).read_text(encoding="utf-8") == "# v2\n"
+    assert git(second, "ls-files", "global/.claude") == ""
+
+
+def test_forced_global_pull_names_an_unpushed_skill_it_deletes(tmp_path, remote):
+    first, second = pair(tmp_path, remote)
+    global_skill(first, "shared")
+    run(first, "sync", "-g")
+    run(second, "sync", "-g")
+    global_skill(first, "other")
+    run(first, "sync", "-g")
+    global_skill(second, "draft")
+    # The remote moved on, so the draft is committed locally but never uploaded.
+    run(second, "backup", "push", "-g", ok=False)
+    output = run(second, "backup", "pull", "-g", "--force", "-y")
+    assert "draft" in output.partition("changes not in the backup")[2]

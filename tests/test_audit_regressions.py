@@ -128,11 +128,11 @@ def test_global_sync_preserves_directory_link_edits(tmp_path, monkeypatch):
     backup.restore_global_skills(config=config)
     (skill / "bin").unlink()
     symlink(skill / "bin", "v2")
-    assert backup.uncommitted_global_changes(config, sync=True) == ["M\tglobal/.cursor/skills/tool"]
+    assert backup.uncommitted_global_changes(config) == ["M\tglobal/.cursor/skills/tool"]
     backup.stage_global_skills(config, sync=True)
     backup.restore_global_skills(config=config)
     assert os.readlink(skill / "bin") == "v2"
-    assert backup.uncommitted_global_changes(config, sync=True) == []
+    assert backup.uncommitted_global_changes(config) == []
 
 
 def test_documented_string_remotes_search_both_providers(monkeypatch):

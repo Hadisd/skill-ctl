@@ -559,6 +559,8 @@ If a push is rejected because the remote has commits from another machine you do
 skctl backup push --force
 ```
 
+`backup -g` uploads only the global skills this device added, edited, or deleted. Skills from another device that you have not installed here stay in the backup. If a skill changed both here and in the backup, the push stops and lists it; `backup push -g --force` keeps this device's copy.
+
 `backup pull` replaces a fresh local `~/.skill-ctl` after confirmation. It stops if the local repository has commits missing from the remote.
 
 `backup pull -g` asks before it replaces or deletes global skills with changes the backup does not hold. Pass `--yes` to discard those changes without asking.

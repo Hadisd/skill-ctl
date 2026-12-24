@@ -18,6 +18,8 @@ from skill_ctl.core.backup_repo import (
 from skill_ctl.core.constants import BASE_DIR
 from skill_ctl.core.global_skills import (
     backed_up_global_entries,
+    ever_backed_up_global_entries,
+    global_entries,
     global_path_conflicts,
     global_sync_entries,
     restore_global_skills,
@@ -89,24 +91,6 @@ def check_remote_files() -> list[str]:
     return paths
 
 
-def global_entries(paths: list[str]) -> set[tuple[str, str]]:
-    """The (agent folder, skill name) pairs among backup repository paths."""
-    entries = set()
-    for path in paths:
-        if path.startswith("global/") and path.endswith("/SKILL.md"):
-            skill_path = path.removeprefix("global/").removesuffix("/SKILL.md")
-            directory, _, name = skill_path.rpartition("/")
-            if directory:
-                entries.add((directory, name))
-    return entries
-
-
-def ever_backed_up_global_entries() -> set[tuple[str, str]]:
-    """Every global skill in the backup's history, including ones deleted since."""
-    log = ["log", "--all", "--full-history", "--no-renames", "--format=", "--name-only", "-z"]
-    return global_entries(checked_git([*log, "--", "global"]).stdout.split("\0"))
-
-
 def check_global_paths(remote_paths: list[str], preview: bool) -> None:
     entries = backed_up_global_entries() | global_sync_entries() | global_entries(remote_paths)
     conflicts = global_path_conflicts(entries)
@@ -128,7 +112,7 @@ def show_sync_status(
     )
     diff_dirs = ["presets", "global"] if include_global else ["presets"]
     dirty = checked_git(["status", "--short", "--", *tracked_dirs]).stdout.strip()
-    global_dirty = uncommitted_global_changes(sync=True) if include_global else []
+    global_dirty = uncommitted_global_changes() if include_global else []
     if dirty or global_dirty:
         console.print("Local changes to commit:")
         if dirty:

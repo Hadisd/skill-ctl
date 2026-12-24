@@ -264,7 +264,7 @@ def backup_push(
         ensure_local_repo()
 
     if include_global:
-        stage_global_skills()
+        stage_global_skills(force=force)
 
     default_msg = "backup presets and global skills" if include_global else "backup presets"
     commit_presets(message or default_msg, include_config)
