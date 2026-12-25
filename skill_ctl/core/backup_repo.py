@@ -157,16 +157,16 @@ def set_remote(url: str) -> None:
         sys.exit(1)
 
 
-def untrack_if_tracked(rel_path: str) -> None:
-    """Drop a file or directory from the next commit without deleting it from disk.
+def untrack_if_tracked(*rel_paths: str) -> None:
+    """Drop files or directories from the next commit without deleting them from disk.
 
     Handles backups made before config.yaml/applied.json/cache were gitignored:
     once tracked, `git add -A` keeps re-adding a file regardless of
     .gitignore, so it must be explicitly untracked once.
     """
-    res = git(["ls-files", rel_path], capture=True)
+    res = git(["ls-files", "--", *rel_paths], capture=True)
     if res.returncode == 0 and res.stdout.strip():
-        git(["rm", "-r", "--cached", "-q", rel_path])
+        git(["rm", "-r", "--cached", "-q", "--ignore-unmatch", "--", *rel_paths])
 
 
 def commit_presets(message: str, include_config: bool = False, presets_only: bool = False) -> None:
@@ -177,14 +177,11 @@ def commit_presets(message: str, include_config: bool = False, presets_only: boo
     if presets_dir.is_dir():
         remove_redundant_agent_folders(presets_dir.iterdir())
     keep_empty_presets()
-    untrack_if_tracked("applied.json")
-    untrack_if_tracked("cache")
-    untrack_if_tracked(".metadata_cache.json")
+    local_only = ["applied.json", "cache", ".metadata_cache.json"]
+    untrack_if_tracked(*local_only, *([] if include_config else ["config.yaml"]))
     if include_config:
         if git(["add", "-f", "config.yaml"]).returncode != 0:
             sys.exit(1)
-    else:
-        untrack_if_tracked("config.yaml")
     if git(["add", "-A"]).returncode != 0:
         sys.exit(1)
     if presets_only:

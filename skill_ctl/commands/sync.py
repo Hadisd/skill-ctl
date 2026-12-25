@@ -281,8 +281,13 @@ def sync(
         if include_global:
             after_merge_entries = backed_up_global_entries()
             restore_global_skills(removed_entries=before_merge_entries - after_merge_entries)
-        result = git(["push", "-u", "origin", BRANCH], capture=True)
-        if result.returncode != 0:
+        # A push with nothing to send still costs a round trip to the remote.
+        up_to_date = remote_exists and (
+            checked_git(["rev-parse", "HEAD"]).stdout
+            == checked_git(["rev-parse", REMOTE_BRANCH]).stdout
+        )
+        result = None if up_to_date else git(["push", "-u", "origin", BRANCH], capture=True)
+        if result and result.returncode != 0:
             console.print((result.stderr or result.stdout).rstrip(), markup=False)
             print_error(
                 "Push failed. Local commits are saved; run skctl sync again to fetch and retry."

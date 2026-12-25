@@ -68,11 +68,8 @@ def _referenced_paths(presets: list[Path]) -> set[Path]:
             links.update(path for path in directory.iterdir() if path.is_symlink())
     for preset in presets:
         for directory, dirs, files in os.walk(preset):
-            links.update(
-                Path(directory) / name
-                for name in (*dirs, *files)
-                if (Path(directory) / name).is_symlink()
-            )
+            paths = (os.path.join(directory, name) for name in (*dirs, *files))
+            links.update(Path(path) for path in paths if os.path.islink(path))
     roots = {preset.parent for preset in presets}
     targets = set()
     for link in links:

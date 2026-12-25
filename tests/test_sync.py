@@ -771,3 +771,128 @@ def test_forced_global_pull_names_an_unpushed_skill_it_deletes(tmp_path, remote)
     run(second, "backup", "push", "-g", ok=False)
     output = run(second, "backup", "pull", "-g", "--force", "-y")
     assert "draft" in output.partition("changes not in the backup")[2]
+
+
+def test_skill_digest_matches_the_format_saved_by_earlier_versions(tmp_path):
+    """Changing a digest makes every synced skill look edited after an upgrade."""
+    import hashlib
+
+    from skill_ctl.core.global_skills import _dir_digest
+
+    root = tmp_path / "skill"
+    names = ["SKILL.md", "a/x", "a-b/x", "a.b", "a b/x", "Z/x", "c", ".hidden/f", "한글/é.md"]
+    ignored = ["node_modules/p/i.js", "sub/.git", "__pycache__/m", "m.pyc", "d.pyc/keep.txt"]
+    for name in names + ignored:
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(name.encode("utf-8") * 9)
+    (root / "empty").write_bytes(b"")
+    links = {"dir-link": "a", "file-link": "SKILL.md", "outside": "..", "broken": "missing"}
+    try:
+        for name, target in links.items():
+            (root / name).symlink_to(target, target_is_directory=name == "dir-link")
+    except OSError:
+        links = {}
+
+    expected = hashlib.sha256()
+    kept = [*names, "empty", *(name for name in links if name != "outside")]
+    for rel in sorted(Path(name) for name in kept):
+        expected.update(rel.as_posix().encode("utf-8") + b"\0")
+        if (root / rel).is_symlink():
+            expected.update(b"symlink\0" + os.fsencode(os.readlink(root / rel)) + b"\0")
+        else:
+            expected.update(hashlib.sha256((root / rel).read_bytes()).digest())
+    assert _dir_digest(root) == expected.hexdigest()
+
+
+def test_sync_skips_the_push_when_there_is_nothing_to_send(tmp_path, remote):
+    first, second = pair(tmp_path, remote)
+    skill(first)
+    run(first, "sync")
+    run(second, "sync")
+    trace = dict(second, GIT_TRACE=str(tmp_path / "trace.log"))
+    run(trace, "sync")
+    assert "git push" not in (tmp_path / "trace.log").read_text(encoding="utf-8")
+    skill(second, content="# edited\n")
+    run(trace, "sync")
+    assert "git push" in (tmp_path / "trace.log").read_text(encoding="utf-8")
+    run(first, "sync")
+    assert skill_text(first) == "# edited\n"
+
+
+def skill_text(env):
+    path = base(env) / "presets/demo/.agents/skills/tdd/SKILL.md"
+    return path.read_text(encoding="utf-8")
+
+
+def test_global_entries_case_insensitive_and_skips_dot_and_nested_skills(tmp_path, monkeypatch):
+    from skill_ctl.core import global_skills
+
+    home = tmp_path / "home"
+    base_dir = home / ".skill-ctl"
+    # Real skill with nested example SKILL.md and a bogus directory named SKILL.md.
+    skill_dir = base_dir / "global/.agents/skills/tool"
+    (skill_dir / "examples/demo").mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text("# tool\n", encoding="utf-8")
+    (skill_dir / "examples/demo/SKILL.md").write_text("# nested\n", encoding="utf-8")
+    (base_dir / "global/.agents/skills/not-a-skill/SKILL.md").mkdir(parents=True)
+
+    monkeypatch.setattr(global_skills, "BASE_DIR", base_dir)
+    by_dir = global_skills.backed_up_global_skills_by_dir()
+    assert by_dir == {".agents/skills": {"tool": skill_dir}}
+
+    entries = global_skills.global_entries(
+        [
+            "global/.agents/skills/lower/skill.md",
+            "global/.codex/skills/.system/SKILL.md",
+            "global/.agents/skills/valid/SKILL.md",
+        ]
+    )
+    assert entries == {(".agents/skills", "lower"), (".agents/skills", "valid")}
+
+
+def test_restore_global_preserves_matching_non_agents_dir_and_cross_dir_symlinks(
+    tmp_path, monkeypatch
+):
+    from skill_ctl.core import global_skills
+
+    home = tmp_path / "home"
+    base_dir = home / ".skill-ctl"
+    config = {
+        "global_skill_dirs": [
+            str(home / ".agents/skills"),
+            str(home / ".claude/skills"),
+        ]
+    }
+    # 1. Matching real dir in .claude/skills keeps its local .git metadata across restores.
+    staged_only_claude = base_dir / "global/.claude/skills/solo"
+    staged_only_claude.mkdir(parents=True)
+    (staged_only_claude / "SKILL.md").write_text("# solo\n", encoding="utf-8")
+    local_solo = home / ".claude/skills/solo"
+    (local_solo / ".git").mkdir(parents=True)
+    (local_solo / ".git/HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    (local_solo / "SKILL.md").write_text("# solo\n", encoding="utf-8")
+
+    # 2. Backup has V1 in .agents and V2 in .claude; locally .agents/skills/shared symlinks to .claude/skills/shared (V1).
+    for rel, text in ((".agents/skills", "# v1\n"), (".claude/skills", "# v2\n")):
+        d = base_dir / "global" / rel / "shared"
+        d.mkdir(parents=True)
+        (d / "SKILL.md").write_text(text, encoding="utf-8")
+    local_claude_shared = home / ".claude/skills/shared"
+    local_claude_shared.mkdir(parents=True)
+    (local_claude_shared / "SKILL.md").write_text("# v1\n", encoding="utf-8")
+    (home / ".agents/skills").mkdir(parents=True)
+    try:
+        (home / ".agents/skills/shared").symlink_to(local_claude_shared, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks unavailable")
+
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setattr(global_skills, "BASE_DIR", base_dir)
+
+    global_skills.restore_global_skills(config=config)
+
+    assert (local_solo / ".git/HEAD").is_file(), "unchanged non-.agents skill should not be wiped"
+    assert (home / ".agents/skills/shared/SKILL.md").read_text(encoding="utf-8") == "# v1\n"
+    assert (home / ".claude/skills/shared/SKILL.md").read_text(encoding="utf-8") == "# v2\n"
+    assert global_skills.uncommitted_global_changes(config) == []
