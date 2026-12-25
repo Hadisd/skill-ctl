@@ -299,3 +299,224 @@ def test_metadata_cache_limits_serialized_size(tmp_path, monkeypatch):
     picker.METADATA_CACHE_FILE.write_text(" " * 1201, encoding="utf-8")
     monkeypatch.setattr(picker, "_METADATA_CACHE", None)
     assert picker._load_metadata_cache() == {}
+
+
+def test_update_prune_never_deletes_top_level_project_or_home_dirs(tmp_path, monkeypatch):
+    from skill_ctl.commands import skills as skills_mod
+
+    home = tmp_path / "home"
+    proj = tmp_path / "proj"
+    home.mkdir()
+    proj.mkdir()
+
+    # Unrelated directories/files with the same names as upstream-deleted skills.
+    (proj / "docs").mkdir()
+    (proj / "docs" / "README.md").write_text("project docs\n", encoding="utf-8")
+    (proj / "skills" / "docs").mkdir(parents=True)
+    (proj / "skills" / "docs" / "keep.txt").write_text("keep\n", encoding="utf-8")
+    (proj / ".env").write_text("SECRET=1\n", encoding="utf-8")
+    make_skill(proj / ".agents" / "skills" / "docs", "# skill\n")
+    (proj / "skills-lock.json").write_text(
+        json.dumps({"version": 1, "skills": {"docs": {"source": "x/y"}, "other": {"source": "x"}}}),
+        encoding="utf-8",
+    )
+
+    (home / "docs").mkdir()
+    (home / "docs" / "notes.txt").write_text("personal docs\n", encoding="utf-8")
+    (home / "work" / "skills" / "docs").mkdir(parents=True)
+    (home / "work" / "skills" / "docs" / "keep.txt").write_text("keep\n", encoding="utf-8")
+    make_skill(home / ".agents" / "skills" / "docs", "# global skill\n")
+    (home / ".agents" / ".skill-lock.json").write_text(
+        json.dumps({"version": 1, "skills": {"docs": {"source": "x/y"}}}),
+        encoding="utf-8",
+    )
+
+    fake_output = (
+        "Warning: The following skills from x/y appear to have been deleted upstream:\n"
+        "  • docs\n"
+        "  • .env\n"
+        "Skipping deletion in non-interactive mode.\n"
+    )
+    monkeypatch.setattr(Path, "home", lambda: home)
+    monkeypatch.setattr(
+        skills_mod,
+        "load_config",
+        lambda: {
+            "apply_targets": [".agents/skills", ".claude/skills"],
+            "global_skill_dirs": [str(home / ".agents" / "skills")],
+            "custom_agents": {},
+        },
+    )
+    monkeypatch.setattr(skills_mod, "run_npx_skills", lambda args, cwd, **kw: (0, fake_output))
+
+    monkeypatch.chdir(proj)
+    skills_mod.update(prune=True, yes=True)
+    assert not (proj / ".agents" / "skills" / "docs").exists()
+    assert (proj / "docs" / "README.md").read_text(encoding="utf-8") == "project docs\n"
+    assert (proj / "skills" / "docs" / "keep.txt").read_text(encoding="utf-8") == "keep\n"
+    assert (proj / ".env").read_text(encoding="utf-8") == "SECRET=1\n"
+    assert "docs" not in json.loads((proj / "skills-lock.json").read_text())["skills"]
+
+    skills_mod.update(global_update=True, prune=True, yes=True)
+    assert not (home / ".agents" / "skills" / "docs").exists()
+    assert (home / "docs" / "notes.txt").read_text(encoding="utf-8") == "personal docs\n"
+    assert (home / "work" / "skills" / "docs" / "keep.txt").read_text(encoding="utf-8") == "keep\n"
+    assert not (home / ".agents" / ".skill-lock.json").exists()
+
+
+def test_unapply_force_twice_preserves_standalone_and_other_preset_copies(tmp_path, monkeypatch):
+    from skill_ctl.commands import preset_apply as presets_mod
+    from skill_ctl.core import registry
+
+    presets_dir = tmp_path / "presets"
+    make_skill(presets_dir / "A" / ".agents" / "skills" / "foo", "# from A\n")
+    make_skill(presets_dir / "B" / ".agents" / "skills" / "foo", "# from B\n")
+    proj = tmp_path / "proj"
+    proj.mkdir()
+
+    monkeypatch.setattr(presets_mod, "PRESETS_DIR", presets_dir)
+    monkeypatch.setattr(registry, "APPLIED_FILE", tmp_path / "applied.json")
+    monkeypatch.setattr(
+        presets_mod,
+        "load_config",
+        lambda: {
+            "apply_targets": [".agents/skills", ".claude/skills"],
+            "apply_mode": "symlink",
+            "custom_agents": {},
+        },
+    )
+
+    presets_mod.apply(preset="A", agent="universal", copy=True, project=str(proj), yes=True)
+    presets_mod.apply(preset="B", agent="claude", copy=True, project=str(proj), yes=True)
+    standalone = make_skill(proj / ".cursor" / "skills" / "foo", "# user written\n")
+
+    # First unapply --force removes A's copy and forgets A from skills-applied.json.
+    presets_mod.unapply(preset="A", project=str(proj), force=True, yes=True)
+    # Second unapply --force (with A no longer in skills-applied.json) must not touch B or standalone.
+    presets_mod.unapply(preset="A", project=str(proj), force=True, yes=True)
+
+    assert not (proj / ".agents" / "skills" / "foo").exists()
+    assert (proj / ".claude" / "skills" / "foo" / "SKILL.md").read_text(
+        encoding="utf-8"
+    ) == "# from B\n"
+    assert (standalone / "SKILL.md").read_text(encoding="utf-8") == "# user written\n"
+
+
+def test_skill_destination_is_safe_rejects_traversal_and_untrusted_records(tmp_path, monkeypatch):
+    from skill_ctl.commands import preset_apply as presets_mod
+    from skill_ctl.core import registry
+    from skill_ctl.core.linker import skill_destination_is_safe
+
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    (proj / "src").mkdir()
+    (proj / "src" / "main.py").write_text("print('keep')\n", encoding="utf-8")
+    (proj / ".agents").mkdir()
+
+    for rel_dir, name in (
+        (".agents", "../src"),
+        ("src/sub", ".."),
+        (".agents/skills", "."),
+        (".agents/skills", ".git"),
+        (".agents/skills", "C:."),
+        (".agents/../src", "app"),
+        (".git/hooks", "pre-commit"),
+        ("", "foo"),
+        ("/tmp", "foo"),
+    ):
+        assert not skill_destination_is_safe(proj, rel_dir, name), (rel_dir, name)
+
+    assert skill_destination_is_safe(proj, ".agents/skills", "my-skill")
+
+    # Even if an untrusted repository commits a crafted skills-applied.json, unapply --force must refuse it.
+    (proj / "skills-applied.json").write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "presets": {
+                    "default": {
+                        "skills": ["../src"],
+                        "targets": [".agents"],
+                        "mode": "copy",
+                        "placements": [".agents/../src"],
+                        "copies": [".agents/../src"],
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    presets_dir = tmp_path / "presets"
+    (presets_dir / "default").mkdir(parents=True)
+    monkeypatch.setattr(presets_mod, "PRESETS_DIR", presets_dir)
+    monkeypatch.setattr(registry, "APPLIED_FILE", tmp_path / "applied.json")
+    presets_mod.unapply_one(
+        "default",
+        proj,
+        None,
+        True,
+        {"apply_targets": [".agents/skills"], "custom_agents": {}},
+    )
+    assert (proj / "src" / "main.py").read_text(encoding="utf-8") == "print('keep')\n"
+
+
+def test_valid_preset_name_rejects_windows_drive_and_reserved_names():
+    from skill_ctl.commands.preset_paths import preset_path
+    from skill_ctl.core.config import valid_preset_name
+
+    for bad in (
+        "C:.",
+        "C:..",
+        "D:evil",
+        "a:b",
+        "CON",
+        "nul.txt",
+        "COM1",
+        "LPT9",
+        "foo.",
+        "foo ",
+        "a<b",
+    ):
+        assert not valid_preset_name(bad), bad
+        with pytest.raises(SystemExit):
+            preset_path(bad)
+
+
+def test_doctor_fix_respects_project_boundary_and_deduplicates_aliases(tmp_path, monkeypatch):
+    from skill_ctl.commands import doctor as doctor_mod
+    from skill_ctl.core import registry
+
+    proj = tmp_path / "proj"
+    proj.mkdir()
+    outside = tmp_path / "outside"
+    (outside / "skills").mkdir(parents=True)
+    missing_target = tmp_path / "deleted-target"
+    outside_link = outside / "skills" / "orphan"
+    symlink(outside_link, missing_target)
+
+    # .agents escapes outside the project; doctor --fix must leave external links & dirs untouched.
+    symlink(proj / ".agents", outside)
+
+    # Inside the project, .claude/skills aliases .cursor/skills with a dangling link.
+    (proj / ".cursor" / "skills").mkdir(parents=True)
+    (proj / ".claude").mkdir()
+    symlink(proj / ".claude" / "skills", proj / ".cursor" / "skills")
+    internal_broken = proj / ".cursor" / "skills" / "gone"
+    symlink(internal_broken, missing_target)
+
+    monkeypatch.setattr(registry, "APPLIED_FILE", tmp_path / "applied.json")
+    monkeypatch.setattr(
+        doctor_mod,
+        "load_config",
+        lambda: {
+            "apply_targets": [".agents/skills", ".claude/skills", ".cursor/skills"],
+            "custom_agents": {},
+        },
+    )
+
+    doctor_mod.doctor(project=str(proj), fix=True)
+
+    assert outside_link.is_symlink(), "must not unlink symlinks outside project"
+    assert (outside / "skills").is_dir(), "must not rmdir outside project"
+    assert not internal_broken.is_symlink(), "internal broken link should be removed cleanly"
+    assert (proj / ".claude" / "skills").is_symlink()

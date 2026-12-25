@@ -1522,7 +1522,10 @@ def test_update_prune_deletes_local_skills_and_updates_lock(env, monkeypatch):
     # And lockfile
     (preset_dir / "skills-lock.json").write_text(
         json.dumps(
-            {"version": 1, "skills": {"alphafold2": {"source": "feynman"}, "other": {"source": "feynman"}}}
+            {
+                "version": 1,
+                "skills": {"alphafold2": {"source": "feynman"}, "other": {"source": "feynman"}},
+            }
         )
     )
 
@@ -1557,7 +1560,10 @@ def test_update_keep_deleted_preserves_files_and_decouples_from_lock(env, monkey
     # And lockfile
     (preset_dir / "skills-lock.json").write_text(
         json.dumps(
-            {"version": 1, "skills": {"alphafold2": {"source": "feynman"}, "other": {"source": "feynman"}}}
+            {
+                "version": 1,
+                "skills": {"alphafold2": {"source": "feynman"}, "other": {"source": "feynman"}},
+            }
         )
     )
 

@@ -418,11 +418,18 @@ def install_skills_into_preset(name: str, preset_dir: Path, rows: list[dict]) ->
 
 def remove_skills_from_preset(preset_dir: Path, skill_names: Iterable[str]) -> list[str]:
     """Remove named skills from a preset directory and update its lockfile."""
+    from skill_ctl.core.config import valid_preset_name
+
     removed = []
     names_set = set(skill_names)
     preset_resolved = preset_dir.resolve()
     for skill_name in names_set:
-        if not skill_name or any(c in skill_name for c in "*?[]/\\") or skill_name in (".", ".."):
+        if (
+            not skill_name
+            or skill_name.startswith(".")
+            or any(c in skill_name for c in "*?[]/\\")
+            or not valid_preset_name(skill_name)
+        ):
             print_warn(f"Invalid or unsafe skill name '{skill_name}'; skipping.")
             continue
         found = False

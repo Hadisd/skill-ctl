@@ -7,7 +7,7 @@ import typer
 
 from skill_ctl.commands.preset_paths import preset_path
 from skill_ctl.config import all_target_dirs, load_config
-from skill_ctl.linker import prune_empty_dirs
+from skill_ctl.linker import prune_empty_dirs, skill_destination_is_safe
 from skill_ctl.registry import (
     has_recorded_copies,
     load_applied,
@@ -25,11 +25,28 @@ def broken_links(project: Path, rel_dirs: list) -> list[Path]:
     while the link itself is still there.
     """
     found = []
+    seen_dirs: set[Path] = set()
+    try:
+        project_root = project.resolve()
+    except OSError:
+        return found
     for rel_dir in rel_dirs:
         directory = project / rel_dir
-        if not directory.is_dir():
+        try:
+            if not directory.is_dir():
+                continue
+            resolved_dir = directory.resolve()
+            if resolved_dir == project_root or not resolved_dir.is_relative_to(project_root):
+                continue
+            if resolved_dir in seen_dirs:
+                continue
+            seen_dirs.add(resolved_dir)
+            entries = sorted(directory.iterdir())
+        except (OSError, RuntimeError, ValueError):
             continue
-        for entry in sorted(directory.iterdir()):
+        for entry in entries:
+            if not skill_destination_is_safe(project, rel_dir, entry.name):
+                continue
             if entry.is_symlink() and not entry.exists():
                 found.append(entry)
     return found
@@ -110,10 +127,17 @@ def doctor(
             else:
                 print_warn(f"Preset '{name}' is recorded here but no longer exists.")
         for link in dangling:
+            try:
+                link_target = link.readlink()
+            except OSError:
+                continue
             total_broken += 1
-            console.print(f"    broken: {link.relative_to(target)} -> {link.readlink()}")
+            console.print(f"    broken: {link.relative_to(target)} -> {link_target}")
             if fix:
-                link.unlink()
+                try:
+                    link.unlink()
+                except FileNotFoundError:
+                    pass
 
         if fix:
             for link in dangling:

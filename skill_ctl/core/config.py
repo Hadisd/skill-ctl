@@ -216,11 +216,25 @@ _STRING_LISTS = ("apply_targets", "default_agents", "global_skill_dirs")
 _STRINGS = ("default_destination", "apply_mode", "theme")
 
 
+_WINDOWS_RESERVED_NAMES = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{i}" for i in range(1, 10)}
+    | {f"LPT{i}" for i in range(1, 10)}
+)
+_WINDOWS_INVALID_CHARS = set('<>:"|?*')
+
+
 def valid_preset_name(name: object) -> bool:
-    """Whether *name* can be one preset directory: no separators, no dots-only, fits a filename."""
+    """Whether *name* can be one preset directory: no separators, drive syntax, or reserved names."""
     if not isinstance(name, str) or not name or name in (".", ".."):
         return False
-    if "/" in name or "\\" in name or "\0" in name:
+    if "/" in name or "\\" in name or "\0" in name or ":" in name:
+        return False
+    if name.endswith((" ", ".")) or any(
+        ord(ch) < 32 or ch in _WINDOWS_INVALID_CHARS for ch in name
+    ):
+        return False
+    if name.split(".", 1)[0].upper() in _WINDOWS_RESERVED_NAMES:
         return False
     try:
         return len(os.fsencode(name)) <= 255

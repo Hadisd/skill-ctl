@@ -11,9 +11,15 @@ from rich.markup import escape
 from rich.prompt import Confirm
 
 from skill_ctl.backup import maybe_auto_push
-from skill_ctl.config import load_config
+from skill_ctl.config import (
+    all_target_dirs,
+    global_skill_dirs,
+    load_config,
+    project_skill_dirs,
+    valid_preset_name,
+)
 from skill_ctl.constants import PRESETS_DIR
-from skill_ctl.core.linker import prune_lockfile
+from skill_ctl.core.linker import prune_empty_dirs, prune_lockfile, skill_destination_is_safe
 from skill_ctl.picker import DEFAULT_HEADER, pick, rows_for, wants_picker
 from skill_ctl.presets import (
     ensure_preset_dir,
@@ -441,9 +447,63 @@ def parse_deleted_upstream_skills(output: str) -> list[str]:
     ):
         for line in match.group(1).strip().splitlines():
             s = re.sub(r"^[•\-\*\s\u2022\u25cf\u00b7]+", "", line).strip()
-            if s and s not in skills:
+            if s and not s.startswith(".") and valid_preset_name(s) and s not in skills:
                 skills.append(s)
     return skills
+
+
+def _prune_agent_skills(target_dir: Path, skill_names: list[str], is_global: bool) -> list[str]:
+    """Remove pruned skills strictly inside known agent skill folders, never bare project/home paths."""
+    config = load_config()
+    removed: set[str] = set()
+    valid_names = [
+        name
+        for name in skill_names
+        if name and not name.startswith(".") and valid_preset_name(name)
+    ]
+    if not valid_names:
+        return []
+
+    rel_dirs = all_target_dirs(config) if is_global else project_skill_dirs(target_dir, config)
+    for name in valid_names:
+        for rel_dir in rel_dirs:
+            if not skill_destination_is_safe(target_dir, rel_dir, name):
+                continue
+            candidate = target_dir / rel_dir / name
+            if not (candidate.is_symlink() or candidate.exists()):
+                continue
+            if candidate.is_dir() and not candidate.is_symlink():
+                shutil.rmtree(candidate)
+            else:
+                candidate.unlink()
+            removed.add(name)
+            prune_empty_dirs(candidate.parent, target_dir)
+
+        if is_global:
+            for gdir in global_skill_dirs(config):
+                if not gdir.is_dir():
+                    continue
+                candidate = gdir / name
+                try:
+                    if candidate.parent.resolve() != gdir.resolve():
+                        continue
+                except OSError:
+                    continue
+                if not (candidate.is_symlink() or candidate.exists()):
+                    continue
+                if candidate.is_dir() and not candidate.is_symlink():
+                    shutil.rmtree(candidate)
+                else:
+                    candidate.unlink()
+                removed.add(name)
+
+    if is_global:
+        agents_dir = target_dir / ".agents"
+        if (agents_dir / ".skill-lock.json").is_file():
+            prune_lockfile(agents_dir, set(valid_names))
+    else:
+        prune_lockfile(target_dir, set(valid_names))
+    return sorted(removed)
 
 
 def handle_upstream_deletions(
@@ -452,6 +512,7 @@ def handle_upstream_deletions(
     prune: bool = False,
     keep_deleted: bool = False,
     interactive: bool = False,
+    scope: str = "preset",
 ) -> list[str]:
     """Handle skills that were detected as deleted upstream during update."""
     deleted = parse_deleted_upstream_skills(output)
@@ -480,10 +541,16 @@ def handle_upstream_deletions(
             action = "keep"
 
     if action == "prune":
-        remove_skills_from_preset(target_dir, deleted)
+        if scope == "preset":
+            remove_skills_from_preset(target_dir, deleted)
+        else:
+            _prune_agent_skills(target_dir, deleted, is_global=(scope == "global"))
         print_success(f"Pruned {len(deleted)} upstream-deleted skill(s): {', '.join(deleted)}")
     elif action == "keep":
-        prune_lockfile(target_dir, set(deleted))
+        if scope == "global" and (target_dir / ".agents" / ".skill-lock.json").is_file():
+            prune_lockfile(target_dir / ".agents", set(deleted))
+        else:
+            prune_lockfile(target_dir, set(deleted))
         print_success(
             f"Decoupled {len(deleted)} skill(s) from skills-lock.json (kept locally): {', '.join(deleted)}"
         )
@@ -499,6 +566,7 @@ def _run_update_in_dir(
     interactive: bool = False,
     stream: bool = True,
     return_output: bool = False,
+    scope: str = "preset",
 ) -> Union[tuple[int, list[str]], tuple[int, list[str], str]]:
     """Run npx skills update in cwd, stream output, and handle any upstream deletions."""
     target = target_dir or cwd
@@ -508,7 +576,7 @@ def _run_update_in_dir(
         res = run_npx_skills(args, cwd=str(cwd))
     code, out = res if isinstance(res, tuple) else (res, "")
     deleted = handle_upstream_deletions(
-        target, out, prune=prune, keep_deleted=keep_deleted, interactive=interactive
+        target, out, prune=prune, keep_deleted=keep_deleted, interactive=interactive, scope=scope
     )
     if return_output:
         return code, deleted, out
@@ -694,6 +762,7 @@ def update(
             keep_deleted=keep_deleted,
             interactive=(not yes),
             stream=True,
+            scope="global" if global_update else "project",
         )
     if code != 0:
         sys.exit(code)

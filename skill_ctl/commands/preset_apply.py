@@ -831,7 +831,8 @@ def unapply_one(
     skill_filter: Optional[Iterable[str]] = None,
 ) -> None:
     preset_dir = preset_path(target_preset)
-    entry = presets_for(target_project).get(target_preset) or {}
+    all_recorded = presets_for(target_project)
+    entry = all_recorded.get(target_preset) or {}
     # What `apply` put here, which is not the same as what the preset holds now:
     # a skill dropped from the preset since still has a copy or a link in the
     # project, and only the record can still name it.
@@ -933,14 +934,20 @@ def unapply_one(
             # lets it reach a copy of a skill the preset no longer holds.
             ours = _is_ours_link(target, skill_name)
             other_preset_link = _links_into_other_preset(target, skill_name)
+            owned_by_other = any(
+                other_name != target_preset
+                and placement_mode(other_entry, rel_dir, skill_name) is not None
+                for other_name, other_entry in all_recorded.items()
+            )
             recorded_mode = placement_mode(entry, rel_dir, skill_name)
             recorded_here = recorded_mode is not None
-            if other_preset_link:
-                print_warn(f"Skipping {rel_dir}/{skill_name} (linked to another preset)")
+            if other_preset_link or owned_by_other:
+                why = "linked to another preset" if other_preset_link else "owned by another preset"
+                print_warn(f"Skipping {rel_dir}/{skill_name} ({why})")
                 skipped += 1
                 continue
 
-            can_force_delete = force and (recorded_here or not entry)
+            can_force_delete = force and recorded_here
             if not (ours or can_force_delete):
                 if recorded_here:
                     why = (

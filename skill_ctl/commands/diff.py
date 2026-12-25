@@ -10,7 +10,8 @@ from typing import Annotated, Optional
 import typer
 
 from skill_ctl.archive import file_digest
-from skill_ctl.config import load_config, valid_preset_name
+from skill_ctl.commands.preset_paths import preset_path as resolve_preset_path
+from skill_ctl.config import load_config
 from skill_ctl.constants import PRESETS_DIR
 from skill_ctl.registry import presets_for
 from skill_ctl.skillscan import get_preset_skills
@@ -18,11 +19,7 @@ from skill_ctl.ui import console, print_error, print_header, print_success
 
 
 def _preset_path(preset_name: str) -> Path:
-    name = str(preset_name)
-    if not valid_preset_name(name):
-        print_error(f"Invalid preset name '{name}': must be a single directory name.")
-        sys.exit(1)
-    return PRESETS_DIR / name
+    return resolve_preset_path(preset_name, PRESETS_DIR)
 
 
 def diff_directories(

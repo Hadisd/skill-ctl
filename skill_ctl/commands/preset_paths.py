@@ -14,4 +14,8 @@ def preset_path(preset_name: str, root: Path = PRESETS_DIR) -> Path:
     if not valid_preset_name(name):
         print_error(f"Invalid preset name '{name}': must be a single directory name.")
         sys.exit(1)
-    return root / name
+    path = root / name
+    if path.parent != root or path.name != name:
+        print_error(f"Invalid preset name '{name}': must be a single directory name.")
+        sys.exit(1)
+    return path

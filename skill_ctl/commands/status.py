@@ -1,7 +1,6 @@
 """Status command showing active skills, applied presets, and disk linkage."""
 
 import json as jsonlib
-import sys
 from pathlib import Path
 from typing import Annotated, Optional
 
@@ -9,18 +8,15 @@ import typer
 from rich import box
 from rich.table import Table
 
-from skill_ctl.config import load_config, project_skill_dirs, valid_preset_name
+from skill_ctl.commands.preset_paths import preset_path as resolve_preset_path
+from skill_ctl.config import load_config, project_skill_dirs
 from skill_ctl.constants import PRESETS_DIR
 from skill_ctl.registry import load_applied, placement_mode, presets_for
-from skill_ctl.ui import console, print_error, print_header
+from skill_ctl.ui import console, print_header
 
 
 def _preset_path(preset_name: str) -> Path:
-    name = str(preset_name)
-    if not valid_preset_name(name):
-        print_error(f"Invalid preset name '{name}': must be a single directory name.")
-        sys.exit(1)
-    return PRESETS_DIR / name
+    return resolve_preset_path(preset_name, PRESETS_DIR)
 
 
 def status(

@@ -2,15 +2,17 @@
 
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
 from contextlib import ExitStack
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Iterable, Optional
 
 from skill_ctl.core.archive import replace_directory_atomically
+from skill_ctl.core.config import valid_preset_name
 from skill_ctl.core.registry import owned_copies as owned_copies
 
 
@@ -153,13 +155,27 @@ def prune_lockfile(project: Path, removed_names: set[str]) -> int:
 def prune_empty_dirs(path: Path, stop: Path) -> Optional[Path]:
     """Delete empty parents below *stop*, returning the outermost deleted path."""
     removed = None
-    while (
-        path != stop
-        and stop in path.parents
-        and not path.is_symlink()
-        and path.is_dir()
-        and not any(path.iterdir())
-    ):
+    try:
+        stop_resolved = stop.resolve()
+    except OSError:
+        return None
+    while path != stop and stop in path.parents and not path.is_symlink():
+        try:
+            rel_parts = path.relative_to(stop).parts
+            probe = stop
+            escaped = False
+            for part in rel_parts:
+                probe = probe / part
+                if not probe.resolve().is_relative_to(stop_resolved):
+                    escaped = True
+                    break
+            resolved = path.resolve()
+        except (OSError, RuntimeError, ValueError):
+            break
+        if escaped or resolved == stop_resolved or not resolved.is_relative_to(stop_resolved):
+            break
+        if not path.is_dir() or any(path.iterdir()):
+            break
         path.rmdir()
         removed = path
         path = path.parent
@@ -193,12 +209,41 @@ class LinkResult:
 
 def skill_destination_is_safe(project: Path, relative_dir: str, name: str) -> bool:
     """Check the project boundary while allowing the leaf itself to be a symlink."""
+    if not isinstance(relative_dir, str) or not isinstance(name, str):
+        return False
+    if not valid_preset_name(name) or name.startswith("."):
+        return False
+    if (
+        not relative_dir
+        or "\0" in relative_dir
+        or ":" in relative_dir
+        or relative_dir.startswith(("/", "\\"))
+        or Path(relative_dir).is_absolute()
+        or PureWindowsPath(relative_dir).is_absolute()
+        or bool(PureWindowsPath(relative_dir).drive)
+    ):
+        return False
+    rel_parts = re.split(r"[/\\]", relative_dir.rstrip("/\\"))
+    if not rel_parts or any(
+        part in ("", ".", "..") or part.lower() == ".git" for part in rel_parts
+    ):
+        return False
     try:
         root = project.resolve()
-        normalized = Path(os.path.normpath(root / relative_dir / name))
-        parent = (project / relative_dir / name).parent.resolve()
+        probe = project
+        for part in rel_parts:
+            probe = probe / part
+            resolved_probe = probe.resolve()
+            if resolved_probe == root or not resolved_probe.is_relative_to(root):
+                return False
+        parent = (project / relative_dir).resolve()
+        normalized = Path(os.path.normpath(parent / name))
         return (
-            normalized != root and normalized.is_relative_to(root) and parent.is_relative_to(root)
+            parent != root
+            and parent.is_relative_to(root)
+            and normalized.parent == parent
+            and normalized.name == name
+            and normalized.is_relative_to(root)
         )
     except (OSError, RuntimeError, ValueError):
         return False
