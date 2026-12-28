@@ -366,8 +366,10 @@ def test_pick_applies_what_was_chosen(env, tmp_path):
         text=True,
     )
     assert res.returncode == 0, res.stderr
-    assert (env["proj"] / ".agents" / "skills" / "drawio").is_symlink()
-    assert (env["proj"] / ".claude" / "skills" / "drawio").is_symlink()
+    canonical = env["proj"] / ".agents" / "skills" / "drawio"
+    secondary = env["proj"] / ".claude" / "skills" / "drawio"
+    assert canonical.is_dir() and not canonical.is_symlink()
+    assert secondary.is_symlink() and secondary.resolve() == canonical.resolve()
     # And it is recorded, so unapply and --resync know about it.
     record = json.loads((env["proj"] / "skills-applied.json").read_text())
     assert record["presets"]["diagrams"]["skills"] == ["drawio"]

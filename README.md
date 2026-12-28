@@ -12,7 +12,7 @@ Use it to:
 
 - Apply the same skill set to multiple projects.
 - Search installed skills by name or description.
-- Remove only the links created by a preset.
+- Remove only the skills created by a preset.
 - Back up presets and restore them on another machine.
 - Record a project's selected skills in `skills-applied.json`.
 
@@ -47,7 +47,7 @@ Use it to:
   improve the frontend preset once
                     │
                     ▼
-  both linked apps use the updated skills
+  skctl apply --resync (or --symlink for live links)
 ```
 
 ## Install
@@ -123,7 +123,8 @@ skctl apply my-preset -g               # apply preset globally (~/.agents/skills
 skctl apply frontend -s web-design-guidelines # apply selected skills without a prompt
 skctl apply my-preset --pick           # choose skills in fzf
 skctl apply my-preset --agent cursor
-skctl apply my-preset --copy           # copy instead of linking
+skctl apply my-preset --symlink        # symlink directly into ~/.skill-ctl/presets
+skctl apply my-preset --copy           # force copy mode (default)
 skctl apply my-preset --dry-run        # preview without changing the project
 ```
 
@@ -131,7 +132,7 @@ Remove applied skills:
 
 ```bash
 skctl unapply my-preset
-skctl unapply my-preset -g  # remove preset links from global agent folders
+skctl unapply my-preset -g  # remove preset skills from global agent folders
 skctl unapply              # use the project record or the default preset
 skctl rm                   # choose installed skills to remove
 ```
@@ -149,9 +150,10 @@ skctl rm                   # choose installed skills to remove
 | `skctl apply [preset] --pick` | Choose skills in fzf |
 | `skctl apply --all-presets` | Choose from every preset |
 | `skctl apply --resync` | Reapply the skills recorded by the project |
-| `skctl apply [preset] --npx` | Install through `npx skills` instead of linking |
-| `skctl apply [preset] --dry-run` | Preview links, copies, replacements, and npx commands without writing |
-| `skctl unapply [preset] [-g]` | Remove a preset's links from a project or globally |
+| `skctl apply [preset] --symlink` | Symlink directly into `~/.skill-ctl/presets` instead of copying |
+| `skctl apply [preset] --npx` | Install through `npx skills` instead of copying/linking |
+| `skctl apply [preset] --dry-run` | Preview copies, links, replacements, and npx commands without writing |
+| `skctl unapply [preset] [-g]` | Remove a preset's skills from a project or globally |
 | `skctl diff [preset] [--skill <name>] [--patch] [--stat] [--json]` | Show differences between project skills and a preset |
 | `skctl presets` | Browse presets with fzf, or list them when fzf is unavailable. Enter opens selected preset(s) in search; Tab selects; Alt-N creates, Alt-Y clones, Alt-M merges, Alt-R renames, Alt-X deletes, and Alt-E exports. |
 | `skctl presets list` | List presets, skill counts, and applied project counts |
@@ -281,7 +283,7 @@ apply_targets:
   - ".agents/skills"
   - ".claude/skills"
 
-apply_mode: symlink
+apply_mode: copy
 # Example: default_agents: ["universal", "claude-code", "hermes"]
 default_agents: []
 
@@ -423,19 +425,22 @@ A preset may contain your own skills directly. Each skill needs a `SKILL.md`; no
     SKILL.md
 ```
 
-`skctl apply my-skills` links these folders into the project's configured agent targets. `skills-lock.json` is only needed for skills installed through `npx skills` and later updates.
+`skctl apply my-skills` installs these folders into the project's configured agent targets. `skills-lock.json` is only needed for skills installed through `npx skills` and later updates.
 
 ## Applying presets
 
-The default mode creates symlinks. Projects then receive preset updates without another apply operation.
+The default mode (`apply_mode: copy`) writes one canonical copy of each skill into `.agents/skills/<skill>` (or the first configured target) and creates workspace-internal relative symlinks (such as `.claude/skills/<skill> -> ../../.agents/skills/<skill>`) for secondary agent directories. Keeping every file and symlink inside the project ensures workspace-sandboxed agents (such as Antigravity) discover them while avoiding duplicate files across agent folders. On Windows without symlink privileges, secondary targets fall back to copies automatically.
 
-`--copy` creates independent directories. Use `--force` to replace an existing directory that the preset does not own. Without `--force`, `apply` preserves real files and directories.
+Pass `--symlink` (or set `apply_mode: symlink` in `config.yaml`) to symlink directly into `~/.skill-ctl/presets` instead so projects receive preset updates without running `skctl apply --resync`.
 
-Copy ownership is recorded per destination. Copies recorded by older versions
-without this information require `--force` for their first refresh.
+Use `--force` to replace an existing directory that `skctl` does not own. Without `--force`, `apply` and `apply --resync` preserve unowned real files and directories as well as copies you have edited, and name each one they keep. Unedited copies are refreshed when the preset changes.
 
-Use `--dry-run` before applying when you want to inspect the planned links,
-copies, replacements, or protected existing directories. It does not create
+Copy ownership and a fingerprint of each copy are recorded per destination.
+Copies recorded by older versions without this information require `--force`
+for their first refresh if they differ from the preset.
+
+Use `--dry-run` before applying when you want to inspect the planned copies,
+links, replacements, or protected existing directories. It does not create
 project files, update records, or run `npx skills`.
 
 `--npx` delegates installation and skill selection to `npx skills`. It writes `skills-lock.json` and copies the selected skills. After installation, `skctl` records the directories and skills that appeared.
@@ -451,7 +456,10 @@ When `npx skills` installs into an unknown agent directory such as `.goose/skill
   "version": 1,
   "presets": {
     "latex-paper": {
-      "mode": "symlink",
+      "copies": [".agents/skills/drawio", ".agents/skills/latex-paper-en"],
+      "digests": {".agents/skills/drawio": "9f2c…", ".agents/skills/latex-paper-en": "41ab…"},
+      "internal_links": [".claude/skills/drawio", ".claude/skills/latex-paper-en"],
+      "mode": "copy",
       "skills": ["drawio", "latex-paper-en"],
       "targets": [".agents/skills", ".claude/skills"]
     }
@@ -469,24 +477,23 @@ The project record is separate from `skills-lock.json`. The upstream file stores
 
 Repeated applications merge their skill and target lists. If an operation cannot place a skill, the record does not claim it. An incomplete `unapply` keeps the names of any copies or unrelated directories left in place.
 
-Filtered `unapply` preserves each remaining skill's destinations, so resync
-restores that selection without reapplying removed skills or agent targets.
+Filtered `unapply` preserves each remaining skill's destinations (promoting a surviving internal symlink to a real copy if the canonical folder is detached), so resync restores that selection without reapplying removed skills or agent targets.
 
 `skctl` also indexes project records in `~/.skill-ctl/applied.json`. This index lets `doctor --all` and `presets delete` find affected projects. A cloned project adds itself to the index the first time `skctl` reads its record.
 
 ## Removing presets
 
-`unapply` removes symlinks that point into the selected preset. It leaves same-named skills installed by another method. Pass `--force` to remove copied directories.
+`unapply` removes preset symlinks and unmodified copies (along with their internal secondary symlinks). It leaves same-named skills installed by another method untouched. If you edited a copied skill or its preset was deleted, `unapply` skips it until you pass `--force`. Generated files such as `__pycache__` do not count as edits.
 
 Without `--agent`, `unapply` checks every known agent directory, directories discovered in the project, and directories stored in the project record. It removes empty agent directories and stale entries from `skills-lock.json`.
 
-Deleting a preset may leave dangling links in projects that use it. `presets delete` lists affected projects. Clean them with:
+Deleting a preset may leave dangling links in projects using `--symlink`. `presets delete` lists affected projects. Clean them with:
 
 ```bash
 skctl doctor --all --fix
 ```
 
-Copied skills require `skctl unapply <preset> --force` because they are directories rather than links.
+Copied skills whose preset was deleted require `skctl unapply <preset> --force` because `skctl` can no longer verify they are unmodified.
 
 Renaming a preset updates links in recorded projects and global agent folders,
 including relative links and custom agent targets.
@@ -560,6 +567,8 @@ skctl backup push --force
 ```
 
 `backup -g` uploads only the global skills this device added, edited, or deleted. Skills from another device that you have not installed here stay in the backup. If a skill changed both here and in the backup, the push stops and lists it; `backup push -g --force` keeps this device's copy.
+
+Skills that `apply -g` copied from a preset are not uploaded as global skills, because the preset itself is backed up. If you edited such a copy, `skctl` names it so you can move the edit into the preset. Restoring keeps these copies unless you pass `--force`.
 
 `backup pull` replaces a fresh local `~/.skill-ctl` after confirmation. It stops if the local repository has commits missing from the remote.
 

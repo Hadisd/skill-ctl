@@ -123,12 +123,22 @@ def status(
                 origin = "standalone"
                 if item.is_symlink():
                     try:
-                        resolved = item.resolve()
-                        if PRESETS_DIR.resolve() in resolved.parents:
-                            preset_name = resolved.relative_to(PRESETS_DIR.resolve()).parts[0]
-                            origin = f"link → {preset_name}"
+                        if not item.exists():
+                            origin = "broken link"
                         else:
-                            origin = "symlink"
+                            resolved = item.resolve()
+                            if PRESETS_DIR.resolve() in resolved.parents:
+                                preset_name = resolved.relative_to(PRESETS_DIR.resolve()).parts[0]
+                                origin = f"link → {preset_name}"
+                            else:
+                                for p_name, p_entry in recorded.items():
+                                    if f"{rel_dir}/{item.name}" in p_entry.get(
+                                        "internal_links", []
+                                    ):
+                                        origin = f"link → {p_name}"
+                                        break
+                                else:
+                                    origin = "symlink"
                     except Exception:
                         origin = "broken link"
                 else:

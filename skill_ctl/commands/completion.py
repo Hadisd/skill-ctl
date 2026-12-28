@@ -71,6 +71,7 @@ complete -c skctl -s s -l skill -x -d 'Skills to apply'
 complete -c skctl -s p -l project -r -d 'Project directory'
 complete -c skctl -s a -l agent -x -a 'universal claude claude-code cursor windsurf codex all' -d Agent
 complete -c skctl -s c -l copy -d 'Copy instead of symlinking'
+complete -c skctl -n '__skctl_using apply' -l symlink -d 'Symlink into ~/.skill-ctl/presets'
 complete -c skctl -n '__skctl_using apply' -l dry-run -d 'Preview changes without writing files'
 complete -c skctl -s y -l yes -d 'Skip prompts'
 complete -c skctl -n '__skctl_using search' -l npx -d "Use npx skills' own finder instead of skctl's fzf picker"
@@ -115,7 +116,7 @@ _skctl() {{
     esac
 
     case "${{COMP_WORDS[1]}}" in
-        apply) COMPREPLY=( $(compgen -W "$presets --pick --all-presets --global --force --resync --dry-run" -- "$cur") ) ;;
+        apply) COMPREPLY=( $(compgen -W "$presets --pick --all-presets --global --copy --symlink --force --resync --dry-run" -- "$cur") ) ;;
         status) COMPREPLY=( $(compgen -W "--project --global --all --verbose --json --help" -- "$cur") ) ;;
         update) COMPREPLY=( $(compgen -W "$presets --preset --global --all --yes --prune --keep-deleted" -- "$cur") ) ;;
         self-update) COMPREPLY=( $(compgen -W "--check --yes" -- "$cur") ) ;;
@@ -158,7 +159,7 @@ _skctl() {{
     fi
 
     case "$words[2]" in
-        apply) _arguments '--dry-run[Preview changes without writing files]' '--pick[Choose skills]' '--all-presets[Choose from all presets]' '--global[Apply skills globally]' '--force[Replace existing skills]' '--resync[Reapply recorded skills]' '*:preset:_skctl_presets' ;;
+        apply) _arguments '--dry-run[Preview changes without writing files]' '--pick[Choose skills]' '--all-presets[Choose from all presets]' '--global[Apply skills globally]' '--copy[Copy skill files]' '--symlink[Symlink into presets]' '--force[Replace existing skills]' '--resync[Reapply recorded skills]' '*:preset:_skctl_presets' ;;
         status) _values 'option' --project --global --all --verbose --json ;;
         update) _values 'option' --preset --global --all --yes --prune --keep-deleted ;;
         self-update) _values 'option' --check --yes ;;

@@ -1,9 +1,11 @@
 """Apply, refresh, and remove the skills installed from presets."""
 
+import os
 import re
 import shlex
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 from typing import Annotated, Iterable, Optional
 
@@ -11,11 +13,15 @@ import typer
 from rich.prompt import Confirm
 
 from skill_ctl.commands.preset_paths import preset_path as resolve_preset_path
+from skill_ctl.core.archive import replace_directory_atomically
 from skill_ctl.core.config import get_agent_dir_map, load_config, project_skill_dirs
 from skill_ctl.core.constants import ALL_PRESETS, DEFAULT_TARGETS, PRESETS_DIR, SELECT_INTERACTIVELY
 from skill_ctl.core.linker import (
     apply_skills,
+    copy_digest,
+    is_pristine_copy,
     links_into_preset,
+    ordered_targets,
     prune_empty_dirs,
     prune_lockfile,
     skill_destination_is_safe,
@@ -29,8 +35,10 @@ from skill_ctl.core.registry import (
     owned_copies,
     placement_mode,
     presets_for,
+    promote_internal_copy,
     read_project_file,
     record_apply,
+    recorded_digests,
     recorded_placements,
 )
 from skill_ctl.core.runner import run_npx_skills
@@ -60,25 +68,40 @@ def preview_apply(
     use_copy: bool,
     force: bool,
     owned: set[str],
+    edited: Optional[dict[str, str]] = None,
 ) -> None:
     """Print apply's filesystem decisions without changing the project."""
-    verb = "copy" if use_copy else "link"
+    ordered = ordered_targets(dest_rel_dirs, use_copy)
     print_header(f"Dry run: applying preset '{target_preset}' to {target_project}")
     for skill_name in sorted(skills):
-        for rel_dir in dest_rel_dirs:
+        canonical_target: Optional[str] = None
+        for rel_dir in ordered:
             destination = target_project / rel_dir / skill_name
             label = f"{rel_dir}/{skill_name}"
             if not skill_destination_is_safe(target_project, rel_dir, skill_name):
                 console.print(f"  Would skip {label}: escapes project boundary.")
-            elif destination.is_symlink():
+                continue
+            if edited and label in edited:
+                console.print(f"  Would keep {label}: {edited[label]} (use --force to replace)")
+                canonical_target = canonical_target or rel_dir
+                continue
+            is_secondary_link = use_copy and canonical_target is not None
+            verb = "link" if (not use_copy or is_secondary_link) else "copy"
+            if destination.is_symlink():
                 console.print(f"  Would replace link {label} with {verb}")
+                if use_copy and canonical_target is None:
+                    canonical_target = rel_dir
             elif destination.exists():
                 if not (force or label in owned):
                     console.print(f"  Would keep existing {label} (use --force to replace)")
                 else:
                     console.print(f"  Would replace {label} with {verb}")
+                    if use_copy and canonical_target is None:
+                        canonical_target = rel_dir
             else:
                 console.print(f"  Would {verb} {label}")
+                if use_copy and canonical_target is None:
+                    canonical_target = rel_dir
 
 
 def apply(
@@ -90,7 +113,19 @@ def apply(
         ),
     ] = None,
     copy: Annotated[
-        bool, typer.Option("--copy", "-c", help="Copy skill files instead of creating symlinks.")
+        bool,
+        typer.Option(
+            "--copy",
+            "-c",
+            help="Copy skill files into the project (default; secondary agent dirs symlink internally).",
+        ),
+    ] = False,
+    symlink: Annotated[
+        bool,
+        typer.Option(
+            "--symlink",
+            help="Symlink directly into ~/.skill-ctl/presets instead of copying.",
+        ),
     ] = False,
     project: Annotated[
         Optional[str],
@@ -147,19 +182,30 @@ def apply(
     ] = False,
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Skip confirmation prompt.")] = False,
 ) -> None:
-    """Link preset skills into the project's agent directories or globally.
+    """Install preset skills into the project's agent directories or globally.
 
-    Symlinks by default, so the project follows later edits to the preset. A
-    skill directory that is neither a link nor a copy this preset made is left
-    alone.
+    Copies once into .agents/skills and symlinks other agent folders inside the
+    project by default so workspace-sandboxed agents (such as Antigravity) see
+    them. Pass --symlink (or set apply_mode: symlink in config.yaml) to link
+    directly into ~/.skill-ctl/presets instead. A skill directory that is
+    neither a link nor a copy this preset made is left alone.
 
     Naming a preset applies all of its skills without asking. A bare `skctl
     apply` asks which ones, in fzf if it is installed, otherwise a numbered
     list. `prompts.picker` in config.yaml fixes that choice.
     """
+    if copy and symlink:
+        print_error("--copy and --symlink cannot be used together.")
+        sys.exit(1)
+
     config = load_config()
     target_preset = preset or config.get("default_preset", "default")
-    use_copy = copy or (config.get("apply_mode") == "copy")
+    if symlink:
+        use_copy = False
+    elif copy:
+        use_copy = True
+    else:
+        use_copy = config.get("apply_mode", "copy") != "symlink"
 
     if global_apply:
         target_project = Path.home()
@@ -178,7 +224,7 @@ def apply(
     )
 
     if resync:
-        resync_project(target_project, recorded, dry_run=dry_run)
+        resync_project(target_project, recorded, dry_run=dry_run, force=force)
         return
 
     interactive = sys.stdin.isatty() and config.get("prompts", {}).get("ask_apply", True)
@@ -423,13 +469,153 @@ def apply(
         else:
             dest_rel_dirs = config.get("apply_targets", DEFAULT_TARGETS)
 
-    owned = owned_copies(recorded, target_preset)
+    owned = _replaceable_copies(target_project, recorded, target_preset, skills, dest_rel_dirs)
+    edited = {} if force else _edited_copies(target_project, recorded, target_preset, skills)
+    owned -= set(edited)
     if dry_run:
-        preview_apply(target_project, target_preset, skills, dest_rel_dirs, use_copy, force, owned)
+        preview_apply(
+            target_project, target_preset, skills, dest_rel_dirs, use_copy, force, owned, edited
+        )
         return
-    link_skills(
-        target_project, target_preset, skills, dest_rel_dirs, use_copy, force=force, owned=owned
+    _promote_surviving_internal_links(
+        target_project, recorded, skills, dest_rel_dirs, use_copy, force, owned
     )
+    link_skills(
+        target_project,
+        target_preset,
+        skills,
+        dest_rel_dirs,
+        use_copy,
+        force=force,
+        owned=owned,
+        edited=edited,
+    )
+
+
+def _edited_copies(
+    target_project: Path, recorded: dict, target_preset: str, skills: dict[str, Path]
+) -> dict[str, str]:
+    """This preset's copies that replacing could lose local edits from, and why."""
+    entry = recorded.get(target_preset) or {}
+    digests = recorded_digests(entry)
+    edited = {}
+    for rel_path in owned_copies(recorded, target_preset):
+        rel_dir, name = Path(rel_path).parent.as_posix(), Path(rel_path).name
+        if name not in skills or not skill_destination_is_safe(target_project, rel_dir, name):
+            continue
+        copy = target_project / rel_dir / name
+        if copy.is_symlink() or not copy.exists():
+            continue
+        if not is_pristine_copy(copy, skills[name], digests.get(rel_path)):
+            edited[rel_path] = (
+                "it has local changes"
+                if rel_path in digests
+                else "it differs from the preset and may have local changes"
+            )
+    return edited
+
+
+def _replaceable_copies(
+    target_project: Path,
+    recorded: dict,
+    target_preset: str,
+    skills: dict[str, Path],
+    dest_rel_dirs: list[str],
+) -> set[str]:
+    """Copies this apply may overwrite: this preset's copies plus unmodified copies from other presets."""
+    owned = owned_copies(recorded, target_preset)
+    planned = {f"{rel_dir}/{name}" for rel_dir in dest_rel_dirs for name in skills}
+    for other_name, other_entry in recorded.items():
+        if other_name == target_preset:
+            continue
+        overlap = set(other_entry.get("copies", [])) & planned
+        if not overlap:
+            continue
+        other_dir = preset_path(other_name)
+        other_skills = get_preset_skills(other_dir) if other_dir.exists() else {}
+        digests = recorded_digests(other_entry)
+        for rel_path in overlap:
+            rel_dir = Path(rel_path).parent.as_posix()
+            skill_name = Path(rel_path).name
+            if not skill_destination_is_safe(target_project, rel_dir, skill_name):
+                continue
+            if is_pristine_copy(
+                target_project / rel_dir / skill_name,
+                other_skills.get(skill_name),
+                digests.get(rel_path),
+            ):
+                owned.add(rel_path)
+    return owned
+
+
+def _promote_surviving_internal_links(
+    target_project: Path,
+    recorded: dict,
+    skills: dict[str, Path],
+    dest_rel_dirs: list[str],
+    use_copy: bool,
+    force: bool,
+    owned: set[str],
+) -> None:
+    """Promote any internal symlink that would be broken or hijacked by replacing its target."""
+    planned = {f"{rel_dir}/{name}" for rel_dir in dest_rel_dirs for name in skills}
+    for skill_name in sorted(skills):
+        for rel_dir in ordered_targets(dest_rel_dirs, use_copy):
+            rel_path = f"{rel_dir}/{skill_name}"
+            if not (force or rel_path in owned):
+                continue
+            if not skill_destination_is_safe(target_project, rel_dir, skill_name):
+                continue
+            destination = target_project / rel_dir / skill_name
+            if not (destination.is_dir() and not destination.is_symlink()):
+                continue
+            try:
+                dest_resolved = destination.resolve()
+            except OSError:
+                continue
+            by_preset: dict[str, list[tuple[str, Path]]] = {}
+            for p_name, p_entry in recorded.items():
+                for il_path in p_entry.get("internal_links", []):
+                    if il_path in planned:
+                        continue
+                    il_dir = Path(il_path).parent.as_posix()
+                    il_name = Path(il_path).name
+                    if not skill_destination_is_safe(target_project, il_dir, il_name):
+                        continue
+                    link_path = target_project / il_dir / il_name
+                    try:
+                        if link_path.is_symlink() and link_path.resolve() == dest_resolved:
+                            by_preset.setdefault(p_name, []).append((il_path, link_path))
+                    except OSError:
+                        continue
+            digest = next(
+                (
+                    recorded_digests(entry)[rel_path]
+                    for entry in recorded.values()
+                    if rel_path in recorded_digests(entry)
+                ),
+                None,
+            )
+            for p_name, survivors in by_preset.items():
+                promoted_rel, promoted_path = survivors[0]
+                try:
+                    with tempfile.TemporaryDirectory(
+                        prefix=".skctl-promote-",
+                        dir=promoted_path.parent,
+                        ignore_cleanup_errors=True,
+                    ) as temporary:
+                        staged = Path(temporary) / promoted_path.name
+                        shutil.copytree(destination, staged)
+                        replace_directory_atomically(staged, promoted_path)
+                    for _, extra_link in survivors[1:]:
+                        extra_link.unlink()
+                        extra_link.symlink_to(
+                            os.path.relpath(promoted_path, extra_link.parent),
+                            target_is_directory=True,
+                        )
+                    promote_internal_copy(target_project, p_name, promoted_rel, digest)
+                except OSError:
+                    continue
 
 
 def apply_across_presets(
@@ -525,6 +711,7 @@ def apply_across_presets(
             global_apply=is_home,
             agent=agent,
             copy=use_copy,
+            symlink=not use_copy,
             force=force,
             dry_run=dry_run,
             yes=True,
@@ -604,6 +791,7 @@ def record_npx_result(
         "copy" if copies else "symlink",
         placed=placed,
         copies=copied_paths,
+        digests={path: digest for path in copied_paths if (digest := copy_digest(project / path))},
     )
     print_success(
         f"Recorded {len(landed)} skill{'s' if len(landed) != 1 else ''} from '{preset}' in {PROJECT_FILE}"
@@ -626,14 +814,18 @@ def link_skills(
     use_copy: bool,
     force: bool = False,
     owned: Optional[set] = None,
+    edited: Optional[dict[str, str]] = None,
 ) -> None:
     """Present and record the result of the filesystem linker."""
     is_home = target_project == Path.home()
     target_label = "globally" if is_home else f"to {target_project}"
     print_header(f"Applying preset '{target_preset}' ({len(skills)} skills) {target_label}")
-    result = apply_skills(target_project, skills, dest_rel_dirs, use_copy, force, owned)
+    edited = edited or {}
+    result = apply_skills(target_project, skills, dest_rel_dirs, use_copy, force, owned, edited)
+    prefix = "~/" if is_home else ""
+    for path in result.edited:
+        print_warn(f"Kept {prefix}{path}: {edited[path]} (--force replaces it)")
     for path in result.kept:
-        prefix = "~/" if is_home else ""
         if not skill_destination_is_safe(
             target_project, Path(path).parent.as_posix(), Path(path).name
         ):
@@ -642,9 +834,10 @@ def link_skills(
             print_warn(f"Kept existing {prefix}{path} (not a link; --force replaces it)")
     verb = "Copied" if result.copied else "Linked"
     dest_labels = [f"~/{d}" for d in dest_rel_dirs] if is_home else dest_rel_dirs
-    if result.applied or result.failure is None:
+    refreshed = len(set(result.applied) - {Path(path).name for path in result.edited})
+    if refreshed or (result.failure is None and not result.edited):
         print_success(
-            f"{verb} {len(result.applied)} skill{'s' if len(result.applied) != 1 else ''} into {', '.join(dest_labels)}"
+            f"{verb} {refreshed} skill{'s' if refreshed != 1 else ''} into {', '.join(dest_labels)}"
         )
     if result.applied:
         record_apply(
@@ -655,11 +848,15 @@ def link_skills(
             "copy" if result.copied else "symlink",
             placed=result.placed,
             copies=result.copies,
+            internal_links=result.internal_links,
+            digests=result.digests,
         )
     exit_on_apply_failure(result.failure)
 
 
-def resync_project(target_project: Path, recorded: dict, dry_run: bool = False) -> None:
+def resync_project(
+    target_project: Path, recorded: dict, dry_run: bool = False, force: bool = False
+) -> None:
     """Re-apply exactly what the project already has, after the presets changed."""
     if not recorded:
         print_warn(f"No preset is recorded as applied to {target_project}.")
@@ -682,35 +879,59 @@ def resync_project(target_project: Path, recorded: dict, dry_run: bool = False) 
             print_warn(f"No longer in '{preset_name}': {', '.join(missing)}")
         if not wanted:
             continue
-        owned = owned_copies(recorded, preset_name)
-        by_target_and_mode: dict[tuple[str, bool], dict[str, Path]] = {}
+        edited = {} if force else _edited_copies(target_project, recorded, preset_name, wanted)
+        owned = owned_copies(recorded, preset_name) - set(edited)
+        per_skill_targets: dict[tuple[str, bool], list[str]] = {}
         for path in recorded_placements(entry, DEFAULT_TARGETS):
             placement = Path(path)
             name = placement.name
             if name not in wanted:
                 continue
             target = placement.parent.as_posix()
-            use_copy = placement_mode(entry, target, name) == "copy"
-            by_target_and_mode.setdefault((target, use_copy), {})[name] = wanted[name]
-        for (target, use_copy), selected in by_target_and_mode.items():
             # Older records may still claim links a later apply gave to another preset.
-            for name in list(selected):
-                destination = target_project / target / name
-                if not links_into_preset(destination, preset_dir) and any(
-                    links_into_preset(destination, preset_path(other))
-                    for other in recorded
-                    if other != preset_name
-                ):
-                    print_warn(f"Kept {target}/{name}: linked to another preset.")
-                    selected.pop(name)
+            destination = target_project / target / name
+            if not links_into_preset(destination, preset_dir) and any(
+                links_into_preset(destination, preset_path(other))
+                for other in recorded
+                if other != preset_name
+            ):
+                print_warn(f"Kept {target}/{name}: linked to another preset.")
+                continue
+            use_copy = placement_mode(entry, target, name) == "copy"
+            targets_for_skill = per_skill_targets.setdefault((name, use_copy), [])
+            if target not in targets_for_skill:
+                targets_for_skill.append(target)
+
+        grouped: dict[tuple[tuple[str, ...], bool], dict[str, Path]] = {}
+        for (name, use_copy), targets in per_skill_targets.items():
+            key = (tuple(ordered_targets(targets, use_copy)), use_copy)
+            grouped.setdefault(key, {})[name] = wanted[name]
+
+        for (targets, use_copy), selected in grouped.items():
             if not selected:
                 continue
             if dry_run:
                 preview_apply(
-                    target_project, preset_name, selected, [target], use_copy, False, owned
+                    target_project,
+                    preset_name,
+                    selected,
+                    list(targets),
+                    use_copy,
+                    force,
+                    owned,
+                    edited,
                 )
             else:
-                link_skills(target_project, preset_name, selected, [target], use_copy, owned=owned)
+                link_skills(
+                    target_project,
+                    preset_name,
+                    selected,
+                    list(targets),
+                    use_copy,
+                    force=force,
+                    owned=owned,
+                    edited=edited,
+                )
 
 
 def unapply(
@@ -891,12 +1112,38 @@ def unapply_one(
     removed_names = set()
     left_behind = set()
     per_skill = len(names) <= LIST_LIMIT
+    entry_copies = set(entry.get("copies", []))
+    internal_link_paths = set(entry.get("internal_links", []))
+    entry_digests = recorded_digests(entry)
+    promoted_copies: dict[str, str] = {}
+    target_dir_set = set(target_dirs)
+    single_agent_detach = bool(agent and agent not in ("*", "all"))
 
-    def _is_ours_link(path: Path, skill_name: str) -> bool:
-        source = skills.get(skill_name)
-        return links_into_preset(path, preset_dir) or (
-            source is not None and path.is_symlink() and path.resolve() == source.resolve()
+    def _is_unmodified_recorded_copy(rel_dir: str, skill_name: str, target: Path) -> bool:
+        rel_path = f"{rel_dir}/{skill_name}"
+        return rel_path in entry_copies and is_pristine_copy(
+            target, skills.get(skill_name), entry_digests.get(rel_path)
         )
+
+    def _is_ours_link(path: Path, skill_name: str, rel_dir: Optional[str] = None) -> bool:
+        source = skills.get(skill_name)
+        if links_into_preset(path, preset_dir) or (
+            source is not None and path.is_symlink() and path.resolve() == source.resolve()
+        ):
+            return True
+        if rel_dir and path.is_symlink() and f"{rel_dir}/{skill_name}" in internal_link_paths:
+            if single_agent_detach or not path.exists():
+                return True
+            try:
+                resolved = path.resolve()
+                rel_target = resolved.relative_to(target_project.resolve()).as_posix()
+                canonical_dir = Path(rel_target).parent.as_posix()
+            except (OSError, ValueError):
+                return False
+            return canonical_dir in target_dir_set and _is_unmodified_recorded_copy(
+                canonical_dir, skill_name, target_project / canonical_dir / skill_name
+            )
+        return False
 
     def _links_into_other_preset(path: Path, skill_name: str) -> bool:
         return (
@@ -927,12 +1174,16 @@ def unapply_one(
 
             # Only delete what this preset put here. A same-named skill installed
             # directly, or linked from another preset, is not ours to remove.
-            # The second test catches links written by older versions, which
-            # pointed at whatever the preset's own skill resolved to.
-            # A copy is not a link and so never counts as ours: --force removes
-            # those, as it always has, and naming them from the record is what
-            # lets it reach a copy of a skill the preset no longer holds.
-            ours = _is_ours_link(target, skill_name)
+            # Recorded copies matching the preset source byte-for-byte can be
+            # unapplied cleanly without --force; locally modified or orphaned
+            # copies still require --force.
+            ours = _is_ours_link(target, skill_name, rel_dir)
+            unmodified_copy = (
+                not ours
+                and not target.is_symlink()
+                and target.is_dir()
+                and _is_unmodified_recorded_copy(rel_dir, skill_name, target)
+            )
             other_preset_link = _links_into_other_preset(target, skill_name)
             owned_by_other = any(
                 other_name != target_preset
@@ -948,13 +1199,19 @@ def unapply_one(
                 continue
 
             can_force_delete = force and recorded_here
-            if not (ours or can_force_delete):
+            if not (ours or unmodified_copy or can_force_delete):
                 if recorded_here:
-                    why = (
-                        f"a copy from '{target_preset}'"
-                        if recorded_mode == "copy"
-                        else f"not a link into '{target_preset}'"
-                    )
+                    if recorded_mode == "copy":
+                        if (
+                            target.is_dir()
+                            and not target.is_symlink()
+                            and skills.get(skill_name) is not None
+                        ):
+                            why = f"copy differs from '{target_preset}'"
+                        else:
+                            why = f"a copy from '{target_preset}'"
+                    else:
+                        why = f"not a link into '{target_preset}'"
                     print_warn(f"Skipping {rel_dir}/{skill_name} ({why}; use --force)")
                     skipped += 1
                     left_behind.add(skill_name)
@@ -969,7 +1226,35 @@ def unapply_one(
                 continue
 
             if target.is_dir() and not target.is_symlink():
-                shutil.rmtree(target)
+                # If another agent folder that stays applied holds an internal symlink
+                # pointing at this copy, promote it to own the real files first.
+                survivors: list[tuple[str, Path]] = []
+                try:
+                    target_resolved = target.resolve()
+                    for other_dir in remaining_dirs:
+                        if other_dir in target_dir_set:
+                            continue
+                        if not skill_destination_is_safe(target_project, other_dir, skill_name):
+                            continue
+                        other_path = target_project / other_dir / skill_name
+                        if other_path.is_symlink() and other_path.resolve() == target_resolved:
+                            survivors.append((other_dir, other_path))
+                except OSError:
+                    survivors = []
+                if survivors:
+                    promoted_dir, promoted_path = survivors[0]
+                    promoted_path.unlink()
+                    shutil.move(str(target), str(promoted_path))
+                    if f"{promoted_dir}/{skill_name}" in internal_link_paths:
+                        promoted_copies[f"{promoted_dir}/{skill_name}"] = f"{rel_dir}/{skill_name}"
+                    for _, extra_link in survivors[1:]:
+                        extra_link.unlink()
+                        extra_link.symlink_to(
+                            os.path.relpath(promoted_path, extra_link.parent),
+                            target_is_directory=True,
+                        )
+                else:
+                    shutil.rmtree(target)
             else:
                 target.unlink()
             gone.append(rel_dir)
@@ -996,7 +1281,10 @@ def unapply_one(
             still_present_on_disk.add(name)
             if _links_into_other_preset(candidate, name):
                 continue
-            if _is_ours_link(candidate, name) or placement_mode(entry, directory, name) is not None:
+            if (
+                _is_ours_link(candidate, name, directory)
+                or placement_mode(entry, directory, name) is not None
+            ):
                 remaining_paths.add(f"{directory}/{name}")
     left_behind.update(Path(path).name for path in remaining_paths)
     unlocked = prune_lockfile(target_project, removed_names - still_present_on_disk)
@@ -1007,7 +1295,13 @@ def unapply_one(
         # The record is the only thing that can still name what stayed - a copy of
         # a skill the preset has since dropped has nothing else pointing at it - so
         # keep the entry, naming just those, until a --force run clears them.
-        keep_only(target_project, target_preset, left_behind, placements=remaining_paths)
+        keep_only(
+            target_project,
+            target_preset,
+            left_behind,
+            placements=remaining_paths,
+            promoted_copies=promoted_copies,
+        )
     else:
         forget_apply(target_project, target_preset)
     print_header(f"Unapplied preset '{target_preset}' ({removed} removed, {skipped} skipped).")

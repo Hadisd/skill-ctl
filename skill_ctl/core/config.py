@@ -33,8 +33,9 @@ apply_targets:
   - ".claude/skills"
 
 # 4. Installation method for 'skctl apply'
-# Options: "symlink" (default) or "copy"
-apply_mode: symlink
+# Options: "copy" (default; copies once into .agents/skills and symlinks other
+# agent folders inside the project) or "symlink" (symlinks into ~/.skill-ctl/presets)
+apply_mode: copy
 
 # 5. Default agents for skills.sh installation
 # If empty []: skills.sh will prompt you interactively with its checklist.
@@ -248,7 +249,7 @@ def _defaults() -> dict:
         "default_destination": "prompt",
         "default_preset": "default",
         "apply_targets": list(DEFAULT_TARGETS),
-        "apply_mode": "symlink",
+        "apply_mode": "copy",
         "default_agents": [],
         "prompts": {
             "ask_destination": True,

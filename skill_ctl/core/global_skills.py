@@ -12,7 +12,19 @@ from skill_ctl.core.archive import copy_skill_tree, link_escapes
 from skill_ctl.core.backup_repo import git, has_repo
 from skill_ctl.core.config import load_config
 from skill_ctl.core.constants import BASE_DIR
-from skill_ctl.core.linker import links_into_preset, prune_empty_dirs, prune_lockfile
+from skill_ctl.core.linker import (
+    is_pristine_copy,
+    links_into_preset,
+    prune_empty_dirs,
+    prune_lockfile,
+)
+from skill_ctl.core.registry import (
+    forget_global_placements,
+    load_applied,
+    recorded_digests,
+    recorded_placements,
+)
+from skill_ctl.core.skillscan import get_preset_skills
 from skill_ctl.ui import console, print_error, print_success, print_warn
 
 DEFAULT_GLOBAL_REL_DIRS = (
@@ -35,6 +47,42 @@ def _links_into_presets(path: Path, presets_dir: Path) -> bool:
     return any(
         preset.is_dir() and links_into_preset(path, preset) for preset in presets_dir.iterdir()
     )
+
+
+def _preset_copies() -> dict[Path, tuple[str, str]]:
+    """Global skills `apply -g` copied from a preset: real path to (preset, recorded path).
+
+    The preset is what gets backed up, so sync treats these like links into it.
+    """
+    home = Path.home()
+    copies = {}
+    for preset, entry in load_applied().get(str(home), {}).items():
+        for rel_path in entry.get("copies", []):
+            path = home / rel_path
+            if path.is_dir() and not path.is_symlink():
+                copies[path.resolve()] = (preset, rel_path)
+    return copies
+
+
+def _edited_preset_copies() -> dict[Path, str]:
+    """Global preset copies that no longer match what was applied, with their preset."""
+    if not (copies := _preset_copies()):
+        return {}
+    recorded = load_applied().get(str(Path.home()), {})
+    sources = {
+        preset: get_preset_skills(BASE_DIR / "presets" / preset)
+        for preset in {preset for preset, _ in copies.values()}
+        if (BASE_DIR / "presets" / preset).is_dir()
+    }
+    return {
+        path: preset
+        for path, (preset, rel_path) in sorted(copies.items())
+        if not is_pristine_copy(
+            path,
+            sources.get(preset, {}).get(path.name),
+            recorded_digests(recorded[preset]).get(rel_path),
+        )
+    }
 
 
 def _global_rel_dirs(config: Optional[dict] = None) -> list[str]:
@@ -63,6 +111,7 @@ def collect_local_global_skills_by_dir(
     """Return standalone global skills grouped by relative agent dir (e.g. '.cursor/skills')."""
     presets_dir = BASE_DIR / "presets"
     home = Path.home()
+    preset_copies = _preset_copies()
     by_dir: dict[str, dict[str, Path]] = {}
 
     for rel_dir in _global_rel_dirs(config):
@@ -80,6 +129,8 @@ def collect_local_global_skills_by_dir(
                     if _links_into_presets(entry_path, presets_dir):
                         continue
                     if not entry_path.is_dir():
+                        continue
+                    if preset_copies and entry_path.resolve() in preset_copies:
                         continue
                     if (entry_path / "SKILL.md").is_file():
                         skills[entry.name] = (
@@ -334,6 +385,7 @@ def _global_skill_changes(
         config,
     )
     ever_backed_up: Optional[dict[Path, set[str]]] = None
+    preset_copies = _preset_copies()
     changes = []
     digests = {} if digests is None else digests
     for directory in sorted(_global_rel_dirs(config)):
@@ -344,6 +396,8 @@ def _global_skill_changes(
         for name in sorted(set(local) | set(staged) | set(previous)):
             if name not in staged and name in staged_names.get(real_dir, ()):
                 continue  # Backed up under the agent folder this one links to.
+            if preset_copies and (real_dir / name).resolve() in preset_copies:
+                continue  # A preset's skill here says nothing about the backed-up one.
             local_digest = _digest_once(local[name], digests) if name in local else None
             staged_digest = _dir_digest(staged[name]) if name in staged else None
             previous_digest = previous.get(name)
@@ -373,7 +427,9 @@ def uncommitted_global_changes(config: Optional[dict] = None) -> list[str]:
 
 
 def unsaved_global_paths(
-    removed_entries: set[tuple[str, str]], config: Optional[dict] = None
+    removed_entries: set[tuple[str, str]],
+    config: Optional[dict] = None,
+    force: bool = False,
 ) -> list[Path]:
     """Local global skills a restore would replace or delete without any backup of them."""
     entries = backed_up_global_entries() | removed_entries
@@ -383,6 +439,9 @@ def unsaved_global_paths(
         for _, directory, name, local in _global_skill_changes(config)
         if local is not None and (directory, name) in entries
     ]
+    if force:  # Only --force replaces a preset's copies.
+        targets = {(home / directory / name).resolve() for directory, name in entries}
+        edited += [path for path in _edited_preset_copies() if path in targets]
     return sorted({*edited, *global_path_conflicts(entries)})
 
 
@@ -417,6 +476,11 @@ def stage_global_skills(
             f"Reconcile the copies in your global skill folders and {BASE_DIR / 'global'}, then retry."
         )
         raise SystemExit(1)
+    for path, preset in _edited_preset_copies().items():
+        print_warn(
+            f"Not backed up: {path} differs from preset '{preset}'. "
+            "Copy any edits you want to keep into the preset."
+        )
     global_root = BASE_DIR / "global"
     ignore_patterns = shutil.ignore_patterns(
         ".git", "node_modules", "__pycache__", ".DS_Store", "*.pyc"
@@ -502,6 +566,30 @@ def restore_global_skills(
     presets_dir = BASE_DIR / "presets"
     home = Path.home()
     configured = set(_global_rel_dirs(config))
+    preset_copies = _preset_copies()
+
+    def keeps_preset_copy(rel_dir: str, name: str, quiet: bool = False) -> bool:
+        """Leave a preset's copy alone, or with *force* stop counting it as the preset's."""
+        path = home / rel_dir / name
+        real = path.resolve()
+        if real not in preset_copies:
+            return False
+        if not force:
+            if not quiet:
+                print_warn(f"Kept existing preset copy ~/{rel_dir}/{name} (use --force to replace)")
+            return True
+        if not path.is_symlink():
+            del preset_copies[real]
+            forget_global_placements(
+                {
+                    placement
+                    for entry in load_applied().get(str(home), {}).values()
+                    for placement in recorded_placements(entry)
+                    if (home / placement).resolve() == real
+                }
+            )
+        return False
+
     staged_by_dir = {
         rel_dir: skills
         for rel_dir, skills in backed_up_global_skills_by_dir().items()
@@ -531,6 +619,8 @@ def restore_global_skills(
                 continue
             if _links_into_presets(candidate, presets_dir) and not force:
                 continue
+            if keeps_preset_copy(rel_dir, name, quiet=True):
+                continue
             if candidate.is_symlink() or candidate.is_file():
                 candidate.unlink()
             else:
@@ -555,6 +645,8 @@ def restore_global_skills(
     if agents_skills:
         restored_dirs.append("~/.agents/skills")
         for name, src_path in sorted(agents_skills.items()):
+            if keeps_preset_copy(".agents/skills", name):
+                continue
             dst = agents_target_dir / name
             if dst.is_symlink():
                 if _links_into_presets(dst, presets_dir) and not force:
@@ -592,6 +684,8 @@ def restore_global_skills(
                 if name in agents_skills:
                     restored_names.add(name)
                     continue
+                if keeps_preset_copy(rel_dir, name):
+                    continue
                 dst = target_dir / name
                 if dst.is_symlink():
                     if _links_into_presets(dst, presets_dir) and not force:
@@ -619,11 +713,14 @@ def restore_global_skills(
 
         target_dir.mkdir(parents=True, exist_ok=True)
         for name, src_path in sorted(skills.items()):
+            if keeps_preset_copy(rel_dir, name):
+                continue
             dst = target_dir / name
             canonical = agents_target_dir / name
             can_link = (
                 canonical.is_dir()
                 and not _links_into_presets(canonical, presets_dir)
+                and canonical.resolve() not in preset_copies
                 and _digest_once(src_path, digests) == _digest_once(canonical.resolve(), digests)
             )
             if dst.is_symlink():

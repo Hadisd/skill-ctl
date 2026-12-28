@@ -54,11 +54,15 @@ def skctl(env, *args, **kwargs):
 def test_apply_links_skills_into_default_targets(env):
     res = skctl(env, "apply", "mypreset")
     assert res.returncode == 0, res.stderr
-    for rel in (".agents/skills", ".claude/skills"):
-        for skill in ("tdd", "review"):
-            link = env["proj"] / rel / skill
-            assert link.is_symlink(), f"{rel}/{skill} was not linked"
-            assert (link / "SKILL.md").exists()
+    for skill in ("tdd", "review"):
+        canonical = env["proj"] / ".agents" / "skills" / skill
+        secondary = env["proj"] / ".claude" / "skills" / skill
+        assert canonical.is_dir() and not canonical.is_symlink()
+        assert (canonical / "SKILL.md").is_file()
+        assert secondary.is_symlink(), f".claude/skills/{skill} was not internally linked"
+        assert secondary.resolve() == canonical.resolve()
+        assert not os.path.isabs(os.readlink(secondary))
+        assert (secondary / "SKILL.md").is_file()
 
 
 @pytest.mark.parametrize("legacy_overlap", [False, True])
@@ -68,10 +72,10 @@ def test_resync_preserves_the_latest_preset_for_each_target(env, legacy_overlap)
     make_skill(old / ".agents/skills", "tdd")
     make_skill(old / ".agents/skills", "review")
     make_skill(new / ".agents/skills", "tdd")
-    assert skctl(env, "apply", "z-old").returncode == 0
+    assert skctl(env, "apply", "z-old", "--symlink").returncode == 0
     record_path = env["proj"] / "skills-applied.json"
     original = json.loads(record_path.read_text(encoding="utf-8"))["presets"]["z-old"]
-    assert skctl(env, "apply", "a-new", "--agent", "universal").returncode == 0
+    assert skctl(env, "apply", "a-new", "--agent", "universal", "--symlink").returncode == 0
     recorded = json.loads(record_path.read_text(encoding="utf-8"))
     assert ".agents/skills/tdd" not in recorded["presets"]["z-old"]["placements"]
     assert ".claude/skills/tdd" in recorded["presets"]["z-old"]["placements"]
@@ -89,7 +93,7 @@ def test_resync_preserves_the_latest_preset_for_each_target(env, legacy_overlap)
 
 @pytest.mark.parametrize("copy_first", [False, True])
 def test_resync_preserves_copy_and_link_modes_within_one_preset(env, copy_first):
-    commands = [("-s", "tdd", "--copy"), ("-s", "review")]
+    commands = [("-s", "tdd", "--copy"), ("-s", "review", "--symlink")]
     if not copy_first:
         commands.reverse()
     for args in commands:
@@ -113,7 +117,10 @@ def test_resync_preserves_copy_and_link_modes_within_one_preset(env, copy_first)
 
 def test_status_uses_the_recorded_mode_of_each_destination(env):
     assert skctl(env, "apply", "mypreset", "-s", "tdd", "-a", "universal", "--copy").returncode == 0
-    assert skctl(env, "apply", "mypreset", "-s", "review", "-a", "universal").returncode == 0
+    assert (
+        skctl(env, "apply", "mypreset", "-s", "review", "-a", "universal", "--symlink").returncode
+        == 0
+    )
     make_skill(env["proj"] / ".claude/skills", "tdd")
 
     result = skctl(env, "status", "--json")
@@ -214,7 +221,7 @@ def test_presets_applied_lists_all_projects(env):
     assert "Applied projects" in out
     assert env["proj"].name in out
     assert "mypreset" in out
-    assert "symlink" in out
+    assert "copy" in out
 
 
 def test_presets_rename_updates_project_record(env):
@@ -238,7 +245,9 @@ def test_status_reports_missing_preset(env):
 
 def test_apply_skill_filter_applies_only_named(env):
     assert skctl(env, "apply", "mypreset", "-s", "tdd").returncode == 0
-    assert (env["proj"] / ".agents" / "skills" / "tdd").is_symlink()
+    tdd = env["proj"] / ".agents" / "skills" / "tdd"
+    assert tdd.is_dir() and not tdd.is_symlink()
+    assert (env["proj"] / ".claude" / "skills" / "tdd").is_symlink()
     assert not (env["proj"] / ".agents" / "skills" / "review").exists()
 
 
@@ -246,7 +255,8 @@ def test_apply_dry_run_shows_links_without_writing(env):
     res = skctl(env, "apply", "mypreset", "--dry-run")
 
     assert res.returncode == 0, res.stderr
-    assert "Would link" in res.stdout
+    assert "Would copy .agents/skills/" in res.stdout
+    assert "Would link .claude/skills/" in res.stdout
     assert not (env["proj"] / ".agents").exists()
     assert not (env["proj"] / "skills-applied.json").exists()
 
@@ -263,14 +273,14 @@ def test_apply_dry_run_reports_existing_skill_without_replacing_it(env):
 
 def test_apply_resync_dry_run_does_not_restore_missing_links(env):
     assert skctl(env, "apply", "mypreset", "-s", "tdd").returncode == 0
-    link = env["proj"] / ".agents" / "skills" / "tdd"
-    link.unlink()
+    copied = env["proj"] / ".agents" / "skills" / "tdd"
+    shutil.rmtree(copied)
 
     res = skctl(env, "apply", "--resync", "--dry-run")
 
     assert res.returncode == 0, res.stderr
-    assert "Would link .agents/skills/tdd" in res.stdout
-    assert not link.exists()
+    assert "Would copy .agents/skills/tdd" in res.stdout
+    assert not copied.exists()
 
 
 def test_apply_dry_run_does_not_reindex_a_project_record(env):
@@ -314,7 +324,8 @@ def test_apply_interactive_selection(env):
     )
     assert proc.returncode == 0, proc.stderr
     # The menu is numbered over sorted names: 1) review, 2) tdd
-    assert (env["proj"] / ".agents" / "skills" / "review").is_symlink()
+    review = env["proj"] / ".agents" / "skills" / "review"
+    assert review.is_dir() and not review.is_symlink()
     assert not (env["proj"] / ".agents" / "skills" / "tdd").exists()
 
 
@@ -379,8 +390,9 @@ def test_naming_a_preset_in_a_real_terminal_applies_everything_with_no_question(
     assert "Skills to apply" not in out, "naming the preset must skip the question"
     assert "Preset to apply" not in out, "a preset was already named"
     for name in ("tdd", "review"):
-        link = env["proj"] / ".agents" / "skills" / name
-        assert link.is_symlink(), f"{name} was not applied: {out}"
+        installed = env["proj"] / ".agents" / "skills" / name
+        assert installed.is_dir() and not installed.is_symlink(), f"{name} was not applied: {out}"
+        assert (installed / "SKILL.md").is_file()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="pty is unix-only")
@@ -402,7 +414,7 @@ def test_pick_still_asks_even_with_a_named_preset(env, tmp_path):
 
     out = run_in_pty(env_with_fzf, ["apply", "mypreset", "--pick"], script=[(0.1, b"\n")])
 
-    assert (env["proj"] / ".agents" / "skills" / "review").is_symlink(), out
+    assert (env["proj"] / ".agents" / "skills" / "review").is_dir(), out
     assert not (env["proj"] / ".agents" / "skills" / "tdd").exists()
 
 
@@ -480,6 +492,9 @@ def test_presets_browse_cancel_does_not_list_presets(env, tmp_path):
 def test_all_presets_offers_every_skill_wherever_it_is_filed(env, tmp_path):
     """0 at the preset prompt, or --all-presets: no preset to name first."""
     force_fzf(env)
+    (env["presets"] / "otherp/.agents/skills/tdd/SKILL.md").write_text(
+        "# tdd from otherp\n", encoding="utf-8"
+    )
     res = subprocess.run(
         [sys.executable, "-m", "skill_ctl.cli", "apply", "--all-presets"],
         cwd=env["proj"],
@@ -493,8 +508,8 @@ def test_all_presets_offers_every_skill_wherever_it_is_filed(env, tmp_path):
     assert "mypreset" in record
     assert record["mypreset"]["skills"] == ["review"]
     assert record["otherp"]["skills"] == ["tdd"]
-    assert (env["proj"] / ".agents/skills/tdd").resolve() == (
-        env["presets"] / "otherp/.agents/skills/tdd"
+    assert (env["proj"] / ".agents/skills/tdd/SKILL.md").read_text(encoding="utf-8") == (
+        "# tdd from otherp\n"
     )
 
 
@@ -515,7 +530,8 @@ def test_all_presets_applies_each_presets_share(env, tmp_path):
     record = json.loads((env["proj"] / "skills-applied.json").read_text())["presets"]
     assert sorted(record) == ["mypreset", "solo"]
     assert record["solo"]["skills"] == ["only-here"]
-    assert (env["proj"] / ".agents" / "skills" / "only-here").is_symlink()
+    assert (env["proj"] / ".agents" / "skills" / "only-here").is_dir()
+    assert (env["proj"] / ".claude" / "skills" / "only-here").is_symlink()
 
 
 def test_all_presets_picking_nothing_applies_nothing(env, tmp_path):
@@ -541,7 +557,7 @@ def test_apply_pick_chooses_the_skills_in_fzf(env, tmp_path):
         text=True,
     )
     assert res.returncode == 0, res.stderr
-    assert (env["proj"] / ".agents" / "skills" / "review").is_symlink()
+    assert (env["proj"] / ".agents" / "skills" / "review").is_dir()
     assert not (env["proj"] / ".agents" / "skills" / "tdd").exists()
 
 
@@ -575,7 +591,7 @@ def test_picker_numbers_setting_keeps_the_numbered_list(env, tmp_path):
     )
     assert res.returncode == 0, res.stderr
     # The numbered menu is sorted: 1) review, 2) tdd. fzf would have picked review.
-    assert (env["proj"] / ".agents" / "skills" / "tdd").is_symlink()
+    assert (env["proj"] / ".agents" / "skills" / "tdd").is_dir()
     assert not (env["proj"] / ".agents" / "skills" / "review").exists()
 
 
@@ -592,7 +608,7 @@ def test_picker_fzf_setting_is_used_without_the_flag(env, tmp_path):
         text=True,
     )
     assert res.returncode == 0, res.stderr
-    assert (env["proj"] / ".agents" / "skills" / "review").is_symlink()
+    assert (env["proj"] / ".agents" / "skills" / "review").is_dir()
 
 
 def test_bare_apply_is_not_interactive_without_a_tty(env):
@@ -608,7 +624,7 @@ def test_bare_apply_respects_ask_apply_false(env):
     cfg.write_text("default_preset: mypreset\nprompts:\n  ask_apply: false\n", encoding="utf-8")
     res = skctl(env, "apply")
     assert res.returncode == 0, res.stderr
-    assert (env["proj"] / ".agents" / "skills" / "tdd").is_symlink()
+    assert (env["proj"] / ".agents" / "skills" / "tdd").is_dir()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="pty is unix-only")
@@ -624,8 +640,8 @@ def test_bare_apply_prompts_for_specific_skill_or_preset(env, tmp_path):
     assert "What would you like to apply" in out
     assert "Specific skill(s)" in out
     assert "An entire preset" in out
-    assert (env["proj"] / ".agents" / "skills" / "tdd").is_symlink()
-    assert (env["proj"] / ".agents" / "skills" / "review").is_symlink()
+    assert (env["proj"] / ".agents" / "skills" / "tdd").is_dir()
+    assert (env["proj"] / ".agents" / "skills" / "review").is_dir()
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="pty is unix-only")
@@ -648,7 +664,7 @@ def test_bare_apply_choice_1_picks_specific_skill(env, tmp_path):
     )
     assert "Where would you like to apply" in out
     assert "What would you like to apply" in out
-    assert (env["proj"] / ".agents" / "skills" / "review").is_symlink()
+    assert (env["proj"] / ".agents" / "skills" / "review").is_dir()
     assert not (env["proj"] / ".agents" / "skills" / "tdd").exists()
 
 
@@ -675,7 +691,7 @@ def test_unapply_confirmed_in_a_real_terminal(env, skill_count):
 
 
 def test_unapply_removes_only_its_own_links(env):
-    assert skctl(env, "apply", "mypreset").returncode == 0
+    assert skctl(env, "apply", "mypreset", "--symlink").returncode == 0
 
     # A skill the user installed directly: a real directory, same name as a preset skill.
     hand = env["proj"] / ".claude" / "skills" / "tdd"
@@ -705,12 +721,17 @@ def test_unapply_force_removes_real_directories(env):
     assert skctl(env, "apply", "mypreset", "--copy").returncode == 0
     copied = env["proj"] / ".agents" / "skills" / "tdd"
     assert copied.is_dir() and not copied.is_symlink()
+    (copied / "SKILL.md").write_text("# local edit\n", encoding="utf-8")
 
     assert skctl(env, "unapply", "mypreset").returncode == 0
-    assert copied.is_dir(), "plain unapply must not delete copied skills"
+    assert copied.is_dir(), "plain unapply must not delete locally modified copies"
+    assert (env["proj"] / ".claude" / "skills" / "tdd").is_symlink()
+    # Unmodified sibling skill was removed cleanly without --force.
+    assert not (env["proj"] / ".agents" / "skills" / "review").exists()
 
     assert skctl(env, "unapply", "mypreset", "--force").returncode == 0
     assert not copied.exists()
+    assert not (env["proj"] / ".claude" / "skills" / "tdd").exists()
 
 
 def test_apply_keeps_a_real_directory_it_does_not_own(env):
@@ -724,8 +745,11 @@ def test_apply_keeps_a_real_directory_it_does_not_own(env):
     assert "hand-installed" in (hand / "SKILL.md").read_text()
     assert "Kept existing" in " ".join(res.stdout.split())
 
-    # The other target directory had nothing in the way, so it was linked there.
-    assert (env["proj"] / ".claude" / "skills" / "tdd").is_symlink()
+    # The other target directory had nothing in the way, so it received its own
+    # canonical copy rather than symlinking to the unowned directory.
+    other = env["proj"] / ".claude" / "skills" / "tdd"
+    assert other.is_dir() and not other.is_symlink()
+    assert "hand-installed" not in (other / "SKILL.md").read_text()
 
 
 def test_apply_does_not_record_a_skill_it_refused_to_place(env):
@@ -746,7 +770,9 @@ def test_apply_force_replaces_a_real_directory(env):
     (hand / "SKILL.md").write_text("# hand-installed\n", encoding="utf-8")
 
     assert skctl(env, "apply", "mypreset", "--force").returncode == 0
-    assert hand.is_symlink()
+    assert hand.is_dir() and not hand.is_symlink()
+    assert "hand-installed" not in (hand / "SKILL.md").read_text()
+    assert (env["proj"] / ".claude" / "skills" / "tdd").is_symlink()
 
 
 def test_apply_copy_refreshes_its_own_copy(env):
@@ -1731,8 +1757,8 @@ def test_apply_global_flag(env):
     assert res.returncode == 0, res.stderr
     global_tdd = env["home"] / ".agents" / "skills" / "tdd"
     global_review = env["home"] / ".agents" / "skills" / "review"
-    assert global_tdd.is_symlink()
-    assert global_review.is_symlink()
+    assert global_tdd.is_dir() and not global_tdd.is_symlink()
+    assert global_review.is_dir() and not global_review.is_symlink()
     assert not (env["proj"] / ".agents" / "skills" / "tdd").exists()
 
 
@@ -1740,7 +1766,7 @@ def test_unapply_global_flag(env):
     res = skctl(env, "apply", "mypreset", "-g")
     assert res.returncode == 0, res.stderr
     global_tdd = env["home"] / ".agents" / "skills" / "tdd"
-    assert global_tdd.is_symlink()
+    assert global_tdd.is_dir() and not global_tdd.is_symlink()
 
     res2 = skctl(env, "unapply", "mypreset", "-g", "-y")
     assert res2.returncode == 0, res2.stderr
@@ -1787,7 +1813,7 @@ def test_apply_interactive_destination_prompt_global(env, monkeypatch):
 
     presets_mod.apply()
 
-    assert (env["home"] / ".agents" / "skills" / "tdd").is_symlink()
+    assert (env["home"] / ".agents" / "skills" / "tdd").is_dir()
     assert not (env["proj"] / ".agents" / "skills" / "tdd").exists()
 
 
@@ -1813,7 +1839,7 @@ def test_unapply_confirmation_declined(env, monkeypatch):
 
     # Apply first non-interactively
     presets_mod.apply(preset="mypreset", yes=True)
-    assert (env["proj"] / ".agents" / "skills" / "tdd").is_symlink()
+    assert (env["proj"] / ".agents" / "skills" / "tdd").is_dir()
 
     # Try unapply with confirmation declined
     monkeypatch.setattr(presets_mod.sys.stdin, "isatty", lambda: True)
@@ -1821,7 +1847,7 @@ def test_unapply_confirmation_declined(env, monkeypatch):
     monkeypatch.setattr(presets_mod.Confirm, "ask", lambda *a, **k: False)
 
     presets_mod.unapply(preset="mypreset")
-    assert (env["proj"] / ".agents" / "skills" / "tdd").is_symlink()
+    assert (env["proj"] / ".agents" / "skills" / "tdd").is_dir()
 
 
 def test_unapply_global_multiple_presets(env):
@@ -1833,14 +1859,14 @@ def test_unapply_global_multiple_presets(env):
 
     global_review = env["home"] / ".agents" / "skills" / "review"
     global_other = env["home"] / ".agents" / "skills" / "other_skill"
-    assert global_review.is_symlink()
-    assert global_other.is_symlink()
+    assert global_review.is_dir()
+    assert global_other.is_dir()
 
     # Unapply only mypreset globally
     res3 = skctl(env, "unapply", "mypreset", "-g", "-y")
     assert res3.returncode == 0, res3.stderr
     assert not global_review.exists()
-    assert global_other.is_symlink()
+    assert global_other.is_dir()
 
 
 def test_unapply_global_with_skill_filter(env):
@@ -1849,14 +1875,14 @@ def test_unapply_global_with_skill_filter(env):
 
     global_tdd = env["home"] / ".agents" / "skills" / "tdd"
     global_review = env["home"] / ".agents" / "skills" / "review"
-    assert global_tdd.is_symlink()
-    assert global_review.is_symlink()
+    assert global_tdd.is_dir()
+    assert global_review.is_dir()
 
     # Unapply only review
     res2 = skctl(env, "unapply", "mypreset", "-s", "review", "-g", "-y")
     assert res2.returncode == 0, res2.stderr
     assert not global_review.exists()
-    assert global_tdd.is_symlink()
+    assert global_tdd.is_dir()
 
 
 def test_unapply_interactive_destination_prompt_global(env, monkeypatch):
@@ -1949,3 +1975,288 @@ def test_update_all_concurrency(env, monkeypatch):
     assert len(calls) == 2
     cwds = {c[1] for c in calls}
     assert cwds == {str(env["presets"] / "mypreset"), str(env["presets"] / "otherp")}
+
+
+def test_apply_default_copy_uses_canonical_copy_and_internal_secondary_symlink(env):
+    res = skctl(env, "apply", "mypreset", "-s", "tdd")
+    assert res.returncode == 0, res.stderr
+
+    canonical = env["proj"] / ".agents" / "skills" / "tdd"
+    secondary = env["proj"] / ".claude" / "skills" / "tdd"
+    assert canonical.is_dir() and not canonical.is_symlink()
+    assert secondary.is_symlink()
+    assert not os.path.isabs(os.readlink(secondary))
+    assert secondary.resolve() == canonical.resolve()
+    assert secondary.resolve().is_relative_to(env["proj"].resolve())
+
+    entry = record(env)["mypreset"]
+    assert entry["mode"] == "copy"
+    assert entry["copies"] == [".agents/skills/tdd"]
+    assert entry["internal_links"] == [".claude/skills/tdd"]
+
+
+def test_apply_symlink_flag_and_mutual_exclusion(env):
+    conflict = skctl(env, "apply", "mypreset", "--copy", "--symlink")
+    assert conflict.returncode == 1
+    assert "cannot be used together" in conflict.stdout + conflict.stderr
+
+    res = skctl(env, "apply", "mypreset", "-s", "tdd", "--symlink")
+    assert res.returncode == 0, res.stderr
+    for rel in (".agents/skills", ".claude/skills"):
+        link = env["proj"] / rel / "tdd"
+        assert link.is_symlink()
+        assert link.resolve() == (env["presets"] / "mypreset/.agents/skills/tdd").resolve()
+
+    cfg = env["home"] / ".skill-ctl" / "config.yaml"
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    cfg.write_text("apply_mode: symlink\n", encoding="utf-8")
+    assert skctl(env, "apply", "mypreset", "-s", "review").returncode == 0
+    assert (env["proj"] / ".agents/skills/review").is_symlink()
+    assert skctl(env, "apply", "mypreset", "-s", "review", "--copy").returncode == 0
+    assert not (env["proj"] / ".agents/skills/review").is_symlink()
+    assert (env["proj"] / ".claude/skills/review").is_symlink()
+    assert (env["proj"] / ".claude/skills/review").resolve() == (
+        env["proj"] / ".agents/skills/review"
+    ).resolve()
+
+
+def test_apply_resync_preserves_canonical_copy_and_internal_link(env):
+    assert skctl(env, "apply", "mypreset", "-s", "tdd").returncode == 0
+    source = env["presets"] / "mypreset/.agents/skills/tdd/SKILL.md"
+    source.write_text("# Updated in preset\n", encoding="utf-8")
+
+    res = skctl(env, "apply", "--resync")
+    assert res.returncode == 0, res.stdout + res.stderr
+
+    canonical = env["proj"] / ".agents/skills/tdd"
+    secondary = env["proj"] / ".claude/skills/tdd"
+    assert canonical.is_dir() and not canonical.is_symlink()
+    assert secondary.is_symlink()
+    assert not os.path.isabs(os.readlink(secondary))
+    assert secondary.resolve() == canonical.resolve()
+    assert (secondary / "SKILL.md").read_text(encoding="utf-8") == "# Updated in preset\n"
+    assert record(env)["mypreset"]["copies"] == [".agents/skills/tdd"]
+    assert record(env)["mypreset"]["internal_links"] == [".claude/skills/tdd"]
+
+
+def test_unapply_unmodified_copy_handles_reversed_targets_and_protects_edits(env):
+    cfg = env["home"] / ".skill-ctl" / "config.yaml"
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    cfg.write_text('apply_targets:\n  - ".claude/skills"\n  - ".agents/skills"\n', encoding="utf-8")
+
+    assert skctl(env, "apply", "mypreset").returncode == 0
+    canonical_tdd = env["proj"] / ".agents/skills/tdd"
+    link_tdd = env["proj"] / ".claude/skills/tdd"
+    assert canonical_tdd.is_dir() and not canonical_tdd.is_symlink()
+    assert link_tdd.is_symlink() and link_tdd.resolve() == canonical_tdd.resolve()
+
+    (canonical_tdd / "SKILL.md").write_text("# local edit\n", encoding="utf-8")
+
+    res = skctl(env, "unapply", "mypreset")
+    assert res.returncode == 0, res.stderr
+    assert "copy differs from 'mypreset'" in " ".join(res.stdout.split())
+    # Unmodified review is fully removed despite reversed apply_targets order.
+    assert not (env["proj"] / ".agents/skills/review").exists()
+    assert not (env["proj"] / ".claude/skills/review").is_symlink()
+    # Edited tdd stays intact in both locations.
+    assert canonical_tdd.is_dir()
+    assert link_tdd.is_symlink() and link_tdd.exists()
+
+    # Single-agent detach removes the secondary symlink without touching edited canonical copy.
+    detach = skctl(env, "unapply", "mypreset", "--agent", "claude")
+    assert detach.returncode == 0, detach.stderr
+    assert not link_tdd.is_symlink()
+    assert (canonical_tdd / "SKILL.md").read_text(encoding="utf-8") == "# local edit\n"
+
+    # --force deletes the modified canonical copy and clears the project record.
+    forced = skctl(env, "unapply", "mypreset", "--force")
+    assert forced.returncode == 0, forced.stderr
+    assert not canonical_tdd.exists()
+    assert not (env["proj"] / "skills-applied.json").exists()
+
+
+def test_unapply_agent_universal_promotes_internal_symlink_without_force(env):
+    assert skctl(env, "apply", "mypreset", "-s", "tdd").returncode == 0
+    res = skctl(env, "unapply", "mypreset", "--agent", "universal")
+    assert res.returncode == 0, res.stderr
+
+    assert not (env["proj"] / ".agents").exists()
+    promoted = env["proj"] / ".claude/skills/tdd"
+    assert promoted.is_dir() and not promoted.is_symlink()
+    assert (promoted / "SKILL.md").is_file()
+
+    entry = record(env)["mypreset"]
+    assert entry["copies"] == [".claude/skills/tdd"]
+    assert "internal_links" not in entry
+
+    status_res = skctl(env, "status", "--json")
+    assert status_res.returncode == 0, status_res.stderr
+    folders = json.loads(status_res.stdout)["disk_folders"]
+    assert folders[".claude/skills"]["tdd"]["origin"] == "copy → mypreset"
+
+
+def test_copy_mode_cross_preset_takeover_promotes_surviving_link_and_protects_edits(env):
+    old = env["presets"] / "z-old"
+    new = env["presets"] / "a-new"
+    make_skill(old / ".agents/skills", "tdd")
+    (old / ".agents/skills/tdd/SKILL.md").write_text("# old v1\n", encoding="utf-8")
+    make_skill(new / ".agents/skills", "tdd")
+    (new / ".agents/skills/tdd/SKILL.md").write_text("# new v1\n", encoding="utf-8")
+
+    assert skctl(env, "apply", "z-old").returncode == 0
+    assert skctl(env, "apply", "a-new", "--agent", "universal").returncode == 0
+
+    univ = env["proj"] / ".agents/skills/tdd"
+    claude = env["proj"] / ".claude/skills/tdd"
+    assert univ.is_dir() and not univ.is_symlink()
+    assert claude.is_dir() and not claude.is_symlink()
+    assert (univ / "SKILL.md").read_text(encoding="utf-8") == "# new v1\n"
+    assert (claude / "SKILL.md").read_text(encoding="utf-8") == "# old v1\n"
+
+    # Resync updates each preset's own target independently.
+    (old / ".agents/skills/tdd/SKILL.md").write_text("# old v2\n", encoding="utf-8")
+    (new / ".agents/skills/tdd/SKILL.md").write_text("# new v2\n", encoding="utf-8")
+    assert skctl(env, "apply", "--resync").returncode == 0
+    assert (univ / "SKILL.md").read_text(encoding="utf-8") == "# new v2\n"
+    assert (claude / "SKILL.md").read_text(encoding="utf-8") == "# old v2\n"
+
+    # Locally edited copy owned by a-new must not be overwritten by another preset without --force.
+    (univ / "SKILL.md").write_text("# user edit\n", encoding="utf-8")
+    res = skctl(env, "apply", "z-old", "--agent", "universal")
+    assert res.returncode == 0, res.stderr
+    assert "Kept existing" in " ".join(res.stdout.split())
+    assert (univ / "SKILL.md").read_text(encoding="utf-8") == "# user edit\n"
+
+
+def test_status_reports_copy_internal_link_and_broken_internal_link(env):
+    assert skctl(env, "apply", "mypreset", "-s", "tdd").returncode == 0
+    res = skctl(env, "status", "--json")
+    assert res.returncode == 0, res.stderr
+    folders = json.loads(res.stdout)["disk_folders"]
+    assert folders[".agents/skills"]["tdd"]["origin"] == "copy → mypreset"
+    assert folders[".claude/skills"]["tdd"]["origin"] == "link → mypreset"
+
+    shutil.rmtree(env["proj"] / ".agents/skills/tdd")
+    res_broken = skctl(env, "status", "--json")
+    assert res_broken.returncode == 0, res_broken.stderr
+    folders_broken = json.loads(res_broken.stdout)["disk_folders"]
+    assert folders_broken[".claude/skills"]["tdd"]["origin"] == "broken link"
+    assert folders_broken[".claude/skills"]["tdd"]["valid"] is False
+
+
+def test_apply_skips_internal_link_when_secondary_dir_aliases_canonical(env):
+    (env["proj"] / ".agents/skills").mkdir(parents=True)
+    (env["proj"] / ".claude").mkdir(parents=True)
+    (env["proj"] / ".claude/skills").symlink_to("../.agents/skills", target_is_directory=True)
+
+    res = skctl(env, "apply", "mypreset", "-s", "tdd")
+    assert res.returncode == 0, res.stderr
+    canonical = env["proj"] / ".agents/skills/tdd"
+    assert canonical.is_dir() and not canonical.is_symlink()
+    assert (env["proj"] / ".claude/skills/tdd/SKILL.md").is_file()
+
+
+@pytest.mark.parametrize("command", [("apply", "mypreset"), ("apply", "--resync")])
+@pytest.mark.parametrize("preset_updated", [False, True])
+def test_reapplying_keeps_local_edits_until_forced(env, command, preset_updated):
+    assert skctl(env, "apply", "mypreset").returncode == 0
+    canonical = env["proj"] / ".agents/skills/tdd"
+    link = env["proj"] / ".claude/skills/tdd"
+    (canonical / "SKILL.md").write_text("# my edit\n", encoding="utf-8")
+    source = env["presets"] / "mypreset/.agents/skills"
+    if preset_updated:
+        for name in ("tdd", "review"):
+            (source / name / "SKILL.md").write_text("# preset v2\n", encoding="utf-8")
+
+    preview = skctl(env, *command, "--dry-run")
+    assert "Would keep .agents/skills/tdd: it has local changes" in " ".join(preview.stdout.split())
+
+    # Twice: the first run must not record the edit as something apply wrote.
+    for _ in range(2):
+        res = skctl(env, *command)
+        assert res.returncode == 0, res.stdout + res.stderr
+        assert "Kept .agents/skills/tdd: it has local changes" in " ".join(res.stdout.split())
+        assert (canonical / "SKILL.md").read_text(encoding="utf-8") == "# my edit\n"
+        assert link.is_symlink() and link.resolve() == canonical.resolve()
+    review = (env["proj"] / ".agents/skills/review/SKILL.md").read_text(encoding="utf-8")
+    assert review == (source / "review/SKILL.md").read_text(encoding="utf-8")
+
+    assert skctl(env, *command, "--force").returncode == 0
+    assert (canonical / "SKILL.md").read_text(encoding="utf-8") == (
+        source / "tdd/SKILL.md"
+    ).read_text(encoding="utf-8")
+    assert "Kept" not in skctl(env, *command).stdout
+
+
+def test_symlink_mode_keeps_an_edited_copy_and_the_links_to_it(env):
+    assert skctl(env, "apply", "mypreset", "-s", "tdd").returncode == 0
+    canonical = env["proj"] / ".agents/skills/tdd"
+    link = env["proj"] / ".claude/skills/tdd"
+    (canonical / "notes.md").write_text("mine\n", encoding="utf-8")
+
+    res = skctl(env, "apply", "mypreset", "-s", "tdd", "--symlink")
+    assert res.returncode == 0, res.stderr
+    assert (canonical / "notes.md").is_file() and not canonical.is_symlink()
+    assert link.resolve() == canonical.resolve()
+
+    (canonical / "notes.md").unlink()
+    assert skctl(env, "apply", "mypreset", "-s", "tdd", "--symlink").returncode == 0
+    assert canonical.is_symlink() and link.is_symlink()
+    assert "digests" not in record(env)["mypreset"]
+
+
+def test_copies_without_a_recorded_digest_are_kept_only_if_they_differ(env):
+    assert skctl(env, "apply", "mypreset", "-s", "tdd").returncode == 0
+    path = env["proj"] / "skills-applied.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["presets"]["mypreset"]["digests"]  # As versions up to 0.2.13 wrote it.
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    (env["presets"] / "mypreset/.agents/skills/tdd/SKILL.md").write_text("# v2\n", encoding="utf-8")
+    res = skctl(env, "apply", "--resync")
+    assert "may have local changes" in " ".join(res.stdout.split())
+    assert skctl(env, "apply", "--resync", "--force").returncode == 0
+    installed = env["proj"] / ".agents/skills/tdd/SKILL.md"
+    assert installed.read_text(encoding="utf-8") == "# v2\n"
+    assert record(env)["mypreset"]["digests"].keys() == {".agents/skills/tdd"}
+
+
+def test_promoted_copy_still_counts_edits_made_before_the_promotion(env):
+    assert skctl(env, "apply", "mypreset", "-s", "tdd").returncode == 0
+    (env["proj"] / ".agents/skills/tdd/SKILL.md").write_text("# my edit\n", encoding="utf-8")
+    detach = skctl(env, "unapply", "mypreset", "--agent", "universal", "--force")
+    assert detach.returncode == 0, detach.stderr
+
+    promoted = env["proj"] / ".claude/skills/tdd/SKILL.md"
+    assert skctl(env, "apply", "--resync").returncode == 0
+    assert promoted.read_text(encoding="utf-8") == "# my edit\n"
+
+
+def test_unapply_ignores_generated_files_and_preset_updates(env):
+    assert skctl(env, "apply", "mypreset").returncode == 0
+    skill = env["proj"] / ".agents/skills/tdd"
+    (skill / "scripts/__pycache__").mkdir(parents=True)
+    (skill / "scripts/__pycache__/run.cpython-313.pyc").write_bytes(b"\0")
+    shutil.rmtree(skill / "scripts")  # An emptied folder is no edit either.
+    (skill / "__pycache__").mkdir()
+    (skill / "__pycache__/run.cpython-313.pyc").write_bytes(b"\0")
+    (skill / ".DS_Store").write_bytes(b"\0")
+    source = env["presets"] / "mypreset/.agents/skills/review/SKILL.md"
+    source.write_text("# v2\n", encoding="utf-8")
+
+    res = skctl(env, "unapply", "mypreset")
+    assert res.returncode == 0, res.stderr
+    assert not (env["proj"] / ".agents").exists(), res.stdout
+    assert not (env["proj"] / "skills-applied.json").exists()
+
+
+def test_resync_updates_copies_whose_line_endings_git_rewrote(env):
+    source = env["presets"] / "mypreset/.agents/skills/tdd/SKILL.md"
+    source.write_bytes(b"# v1\nbody\n")
+    assert skctl(env, "apply", "mypreset", "-s", "tdd").returncode == 0
+    installed = env["proj"] / ".agents/skills/tdd/SKILL.md"
+    installed.write_bytes(b"# v1\r\nbody\r\n")
+    source.write_bytes(b"# v2\nbody\n")
+    res = skctl(env, "apply", "--resync")
+    assert "Kept" not in res.stdout
+    assert installed.read_bytes() == b"# v2\nbody\n"

@@ -1,5 +1,6 @@
 """Filesystem operations used when applying and removing preset skills."""
 
+import hashlib
 import json
 import os
 import re
@@ -7,11 +8,11 @@ import shutil
 import sys
 import tempfile
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PureWindowsPath
-from typing import Iterable, Optional
+from typing import Callable, Iterable, Optional
 
-from skill_ctl.core.archive import replace_directory_atomically
+from skill_ctl.core.archive import file_digest, replace_directory_atomically
 from skill_ctl.core.config import valid_preset_name
 from skill_ctl.core.registry import owned_copies as owned_copies
 
@@ -204,7 +205,127 @@ class LinkResult:
     kept: list[str]
     placed: set[str]
     copies: set[str]
+    internal_links: set[str] = field(default_factory=set)
+    digests: dict[str, str] = field(default_factory=dict)
+    edited: list[str] = field(default_factory=list)
     failure: Optional[tuple[str, OSError]] = None
+
+
+def _is_generated(name: str) -> bool:
+    """Files that running a skill or opening its folder leaves behind."""
+    return name in ("__pycache__", ".DS_Store") or name.endswith(".pyc")
+
+
+def _line_ending_neutral_digest(path: Path) -> str:
+    """Git may rewrite line endings when a project holding copies is cloned."""
+    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
+
+
+def _snapshot_tree(
+    root: Path, *, follow_links: bool, digest: Callable[[Path], str] = file_digest
+) -> Optional[tuple[set[str], dict[str, str]]]:
+    """Return (relative_dirs, relative_file_digests) or None on unexpected/unreadable entries."""
+    if not root.is_dir():
+        return None
+    dirs: set[str] = set()
+    files: dict[str, str] = {}
+    ancestors: set[tuple[int, int]] = set()
+    if follow_links:
+        try:
+            st = os.stat(root)
+            ancestors.add((st.st_dev, st.st_ino))
+        except OSError:
+            return None
+
+    def _walk(current: Path, rel_prefix: str) -> bool:
+        try:
+            entries = list(os.scandir(current))
+        except OSError:
+            return False
+        for entry in entries:
+            if _is_generated(entry.name):
+                continue
+            rel = f"{rel_prefix}/{entry.name}" if rel_prefix else entry.name
+            is_link = entry.is_symlink()
+            if is_link and not follow_links:
+                return False
+            try:
+                is_dir = entry.is_dir(follow_symlinks=follow_links)
+                is_file = entry.is_file(follow_symlinks=follow_links)
+            except OSError:
+                return False
+            if is_dir:
+                key: Optional[tuple[int, int]] = None
+                if follow_links:
+                    try:
+                        st = os.stat(entry.path)
+                        key = (st.st_dev, st.st_ino)
+                        if key in ancestors:
+                            return False
+                        ancestors.add(key)
+                    except OSError:
+                        return False
+                dirs.add(rel)
+                ok = _walk(Path(entry.path), rel)
+                if key is not None:
+                    ancestors.discard(key)
+                if not ok:
+                    return False
+            elif is_file:
+                try:
+                    files[rel] = digest(Path(entry.path))
+                except OSError:
+                    return False
+            else:
+                return False
+        return True
+
+    if not _walk(root, ""):
+        return None
+    return dirs, files
+
+
+def is_unmodified_copy(target: Path, source: Optional[Path]) -> bool:
+    """Whether a real directory copy matches its preset source byte-for-byte."""
+    if source is None or target.is_symlink() or not target.is_dir() or not source.is_dir():
+        return False
+    target_snap = _snapshot_tree(target, follow_links=False)
+    if target_snap is None:
+        return False
+    source_snap = _snapshot_tree(source, follow_links=True)
+    if source_snap is None:
+        return False
+    return target_snap == source_snap
+
+
+def copy_digest(root: Path) -> Optional[str]:
+    """Fingerprint an installed copy; None when it holds something apply never writes."""
+    if root.is_symlink():
+        return None
+    snapshot = _snapshot_tree(root, follow_links=False, digest=_line_ending_neutral_digest)
+    if snapshot is None:
+        return None
+    # Git drops empty folders, so a cloned project must not look edited for lacking one.
+    return hashlib.sha256(json.dumps(sorted(snapshot[1].items())).encode("utf-8")).hexdigest()
+
+
+def is_pristine_copy(target: Path, source: Optional[Path], digest: Optional[str]) -> bool:
+    """Whether a copy is as apply left it, even if its preset has been updated since.
+
+    A copy whose *source* is gone may be the last one, so it never counts as pristine.
+    """
+    if source is None:
+        return False
+    if digest is not None and copy_digest(target) == digest:
+        return True
+    return is_unmodified_copy(target, source)
+
+
+def ordered_targets(target_dirs: list[str], copy: bool) -> list[str]:
+    """Order targets so .agents/skills receives the canonical copy first."""
+    if not copy or ".agents/skills" not in target_dirs:
+        return list(target_dirs)
+    return [".agents/skills"] + [d for d in target_dirs if d != ".agents/skills"]
 
 
 def skill_destination_is_safe(project: Path, relative_dir: str, name: str) -> bool:
@@ -277,6 +398,47 @@ def _install_skill(source: Path, destination: Path, copy: bool, overwrite: bool)
     return copy
 
 
+def _install_internal_link(
+    canonical: Path, source: Path, destination: Path, overwrite: bool
+) -> Optional[bool]:
+    """Link a secondary agent folder to the canonical copy inside the same project.
+
+    Returns False when linked internally, True when falling back to a copy
+    (e.g. Windows without symlink privileges), or None when an unowned real
+    directory is kept.
+    """
+
+    def keep_existing() -> bool:
+        return not overwrite and not destination.is_symlink() and destination.exists()
+
+    if keep_existing():
+        return None
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    rel_target = os.path.relpath(canonical, destination.parent)
+    with tempfile.TemporaryDirectory(
+        prefix=".skctl-apply-", dir=destination.parent, ignore_cleanup_errors=True
+    ) as temporary:
+        staged = Path(temporary) / destination.name
+        fell_back_to_copy = False
+        try:
+            staged.symlink_to(rel_target, target_is_directory=canonical.is_dir())
+        except OSError:
+            fell_back_to_copy = True
+            if staged.parent.resolve().is_relative_to(source.resolve()):
+                raise OSError(f"Cannot copy {source} into itself.")
+            shutil.copytree(source, staged)
+        if keep_existing():
+            return None
+        replace_directory_atomically(staged, destination)
+    return fell_back_to_copy
+
+
+def _note_digest(result: LinkResult, relative_path: str, destination: Path) -> None:
+    digest = copy_digest(destination)
+    if digest is not None:
+        result.digests[relative_path] = digest
+
+
 def apply_skills(
     project: Path,
     skills: dict[str, Path],
@@ -284,30 +446,76 @@ def apply_skills(
     copy: bool,
     force: bool = False,
     owned: Optional[set[str]] = None,
+    edited: Iterable[str] = (),
 ) -> LinkResult:
-    """Link or copy skills into target directories without presentation or registry work."""
+    """Link or copy skills into target directories without presentation or registry work.
+
+    *edited* paths hold local changes: they stay, and so do the links that lead to them.
+    """
     owned = owned or set()
+    edited = set() if force else set(edited)
+    ordered = ordered_targets(target_dirs, copy)
     result = LinkResult(applied={}, copied=copy, kept=[], placed=set(), copies=set())
     for name, source in sorted(skills.items()):
-        for relative_dir in target_dirs:
+        canonical_copy: Optional[Path] = None
+        edited_here = {(project / path).resolve() for path in edited if Path(path).name == name}
+        for relative_dir in ordered:
             relative_path = f"{relative_dir}/{name}"
             if not skill_destination_is_safe(project, relative_dir, name):
                 result.kept.append(relative_path)
                 continue
             destination = project / relative_dir / name
+            if relative_path in edited:
+                result.edited.append(relative_path)
+                canonical_copy = canonical_copy or destination
+                continue
+            if destination.is_symlink() and destination.resolve() in edited_here:
+                continue
+            overwrite = force or relative_path in owned
+
+            if result.copied and canonical_copy is not None:
+                # If the secondary directory itself aliases the canonical directory
+                # (e.g. ~/.claude/skills -> ~/.agents/skills), the skill is already there.
+                try:
+                    if (
+                        destination.parent.exists()
+                        and destination.parent.resolve() == canonical_copy.parent.resolve()
+                    ):
+                        result.applied[name] = source
+                        result.placed.add(relative_path)
+                        continue
+                except OSError:
+                    pass
+                try:
+                    copied = _install_internal_link(canonical_copy, source, destination, overwrite)
+                except OSError as error:
+                    result.failure = (relative_path, error)
+                    return result
+                if copied is None:
+                    result.kept.append(relative_path)
+                    continue
+                result.applied[name] = source
+                result.placed.add(relative_path)
+                if copied:
+                    result.copies.add(relative_path)
+                    _note_digest(result, relative_path, destination)
+                else:
+                    result.internal_links.add(relative_path)
+                continue
+
             try:
-                copied = _install_skill(
-                    source, destination, result.copied, overwrite=force or relative_path in owned
-                )
+                copied = _install_skill(source, destination, result.copied, overwrite=overwrite)
             except OSError as error:
                 result.failure = (relative_path, error)
                 return result
             if copied is None:
                 result.kept.append(relative_path)
                 continue
-            result.copied = copied
+            result.copied = result.copied or copied
             result.applied[name] = source
             result.placed.add(relative_path)
             if copied:
                 result.copies.add(relative_path)
+                _note_digest(result, relative_path, destination)
+                canonical_copy = destination
     return result

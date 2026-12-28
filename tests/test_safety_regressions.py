@@ -83,14 +83,22 @@ def test_legacy_copy_record_does_not_authorize_overwriting(sandbox):
     record_path = project / "skills-applied.json"
     record = json.loads(record_path.read_text())
     record["presets"]["demo"].pop("copies", None)
+    record["presets"]["demo"].pop("internal_links", None)
     record_path.write_text(json.dumps(record), encoding="utf-8")
-    custom = project / ".claude" / "skills" / "a" / "SKILL.md"
-    custom.write_text("unproven ownership\n", encoding="utf-8")
+    # Simulate a legacy real copy directory in .claude/skills alongside .agents/skills.
+    secondary = project / ".claude" / "skills" / "a"
+    secondary.unlink()
+    secondary.mkdir(parents=True)
+    (secondary / "SKILL.md").write_text("unproven ownership\n", encoding="utf-8")
+    canonical = project / ".agents" / "skills" / "a" / "SKILL.md"
+    canonical.write_text("unproven canonical\n", encoding="utf-8")
     result = run("apply", "demo", "--copy")
     assert result.returncode == 0, result.stderr
-    assert custom.read_text() == "unproven ownership\n"
+    assert canonical.read_text() == "unproven canonical\n"
+    assert (secondary / "SKILL.md").read_text() == "unproven ownership\n"
     assert run("apply", "demo", "--copy", "--force").returncode == 0
-    assert custom.read_text() == "original preset\n"
+    assert canonical.read_text() == "original preset\n"
+    assert secondary.is_symlink() and (secondary / "SKILL.md").read_text() == "original preset\n"
 
 
 @pytest.fixture
@@ -222,7 +230,11 @@ def test_filtered_unapply_preserves_remaining_selection(sandbox, selection, expe
             safe_rmtree(project / directory)
     synced = run("apply", "--resync")
     assert synced.returncode == 0, synced.stdout + synced.stderr
-    actual = {path.parent.relative_to(project).as_posix() for path in project.rglob("SKILL.md")}
+    actual = {
+        Path(root).relative_to(project).as_posix()
+        for root, _, files in os.walk(project, followlinks=True)
+        if "SKILL.md" in files
+    }
     assert actual == expected
 
 
@@ -243,8 +255,8 @@ def test_rename_keeps_absolute_relative_and_custom_agent_links_working(sandbox, 
     home, project, source, run = sandbox
     flags = ["--global"] if global_apply else []
     destination = home if global_apply else project
-    assert run("apply", "demo", *flags).returncode == 0
-    assert run("apply", "demo", "--agent", "goose", *flags).returncode == 0
+    assert run("apply", "demo", "--symlink", *flags).returncode == 0
+    assert run("apply", "demo", "--agent", "goose", "--symlink", *flags).returncode == 0
     relative = destination / ".agents" / "skills" / "a"
     relative.unlink()
     relative.symlink_to(os.path.relpath(source, relative.parent), target_is_directory=True)
@@ -826,14 +838,20 @@ def test_info_command_with_json_and_not_found(sandbox):
     assert preset_res.returncode == 0
     assert "Skill: a" in preset_res.stdout
 
-    # Apply preset and verify project detection in info
+    # Apply preset (copy by default) and verify project detection in info
     apply_res = run("apply", "demo")
     assert apply_res.returncode == 0
     info_applied = run("info", "a", "--json")
     assert info_applied.returncode == 0
     data_applied = json.loads(info_applied.stdout)
     assert data_applied["project"] is not None
-    assert data_applied["project"]["is_symlink"] is True
+    assert data_applied["project"]["is_symlink"] is False
+
+    # Opt into --symlink and verify info reports symlinked
+    assert run("apply", "demo", "--symlink").returncode == 0
+    info_linked = run("info", "a", "--json")
+    assert info_linked.returncode == 0
+    assert json.loads(info_linked.stdout)["project"]["is_symlink"] is True
 
 
 def test_diff_command_clean_and_modified(sandbox):

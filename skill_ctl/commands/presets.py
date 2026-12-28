@@ -828,7 +828,7 @@ def add_installed_to_global(
             return 0
 
     target_project = Path.home()
-    copy_mode = use_copy or (config.get("apply_mode") == "copy")
+    copy_mode = use_copy or (config.get("apply_mode", "copy") != "symlink")
     result = apply_skills(target_project, skills, dest_rel_dirs, copy_mode, force=force)
     for path in result.kept:
         print_warn(f"Kept existing ~/{path} (not a link; --force replaces it)")
@@ -846,6 +846,7 @@ def add_installed_to_global(
             skill_set = set(preset_skills)
             preset_placed = {p for p in result.placed if Path(p).name in skill_set}
             preset_copies = {p for p in result.copies if Path(p).name in skill_set}
+            preset_internal = {p for p in result.internal_links if Path(p).name in skill_set}
             record_apply(
                 target_project,
                 preset_name,
@@ -854,6 +855,8 @@ def add_installed_to_global(
                 mode,
                 placed=preset_placed,
                 copies=preset_copies,
+                internal_links=preset_internal,
+                digests=result.digests,
             )
         print_success(
             f"{verb} {len(result.applied)} skill{'s' if len(result.applied) != 1 else ''} into {', '.join(dest_labels)}"

@@ -142,7 +142,8 @@ def test_local_search_with_preset_filter_applies_to_project(tmp_path, monkeypatc
 
     search_mod.search(preset="p1,p2", project=str(proj))
     assert not (presets_dir / "p1,p2").exists()
-    assert (proj / ".agents" / "skills" / "s1").is_symlink()
+    assert (proj / ".agents" / "skills" / "s1").is_dir()
+    assert (proj / ".claude" / "skills" / "s1").is_symlink()
 
 
 def test_offer_add_and_edit_preset_pass_remote_only(tmp_path, monkeypatch):
@@ -687,7 +688,8 @@ def test_cli_flags_update_concurrency_single_preset_and_rename_cache(tmp_path, m
     monkeypatch.setattr(preset_apply, "choose_skills", lambda *a: ["s1"])
     preset_apply.apply(pick_skills=True, project=str(proj), yes=True)
     assert not (presets_dir / "default").exists()
-    assert (proj / ".agents" / "skills" / "s1").is_symlink()
+    assert (proj / ".agents" / "skills" / "s1").is_dir()
+    assert (proj / ".claude" / "skills" / "s1").is_symlink()
 
 
 def test_picker_windows_quotes_bat_theme_and_disk_cache_prunes_throttled(tmp_path, monkeypatch):

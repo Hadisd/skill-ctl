@@ -63,8 +63,10 @@ def test_apply_records_the_project(env):
     assert skctl(env, "apply", "mypreset", "-s", "tdd").returncode == 0
     entry = applied(env)[str(env["proj"])]["mypreset"]
     assert entry["skills"] == ["tdd"]
-    assert entry["mode"] == "symlink"
+    assert entry["mode"] == "copy"
     assert ".agents/skills" in entry["targets"]
+    assert entry["copies"] == [".agents/skills/tdd"]
+    assert entry["internal_links"] == [".claude/skills/tdd"]
 
 
 def test_bare_unapply_uses_the_record_not_the_default_preset(env):
@@ -82,7 +84,9 @@ def test_resync_reapplies_recorded_skills_only(env):
 
     res = skctl(env, "apply", "--resync")
     assert res.returncode == 0, res.stderr
-    assert (env["proj"] / ".agents" / "skills" / "tdd").is_symlink()
+    tdd = env["proj"] / ".agents" / "skills" / "tdd"
+    assert tdd.is_dir() and not tdd.is_symlink()
+    assert (env["proj"] / ".claude" / "skills" / "tdd").is_symlink()
     # 'review' was never applied here, so a resync must not add it.
     assert not (env["proj"] / ".agents" / "skills" / "review").exists()
 
@@ -94,7 +98,7 @@ def test_resync_reports_a_skill_dropped_from_the_preset(env):
     res = skctl(env, "apply", "--resync")
     assert res.returncode == 0, res.stderr
     assert "review" in flat(res)
-    assert (env["proj"] / ".agents" / "skills" / "tdd").is_symlink()
+    assert (env["proj"] / ".agents" / "skills" / "tdd").is_dir()
 
 
 def test_presets_delete_warns_about_projects_using_it(env):
@@ -106,7 +110,7 @@ def test_presets_delete_warns_about_projects_using_it(env):
 
 
 def test_doctor_finds_and_fixes_links_left_by_a_deleted_preset(env):
-    assert skctl(env, "apply", "mypreset").returncode == 0
+    assert skctl(env, "apply", "mypreset", "--symlink").returncode == 0
     shutil.rmtree(env["presets"] / "mypreset")
 
     res = skctl(env, "doctor")
@@ -125,8 +129,8 @@ def test_doctor_finds_and_fixes_links_left_by_a_deleted_preset(env):
 def test_doctor_all_checks_every_recorded_project(env, tmp_path):
     other = tmp_path / "proj2"
     other.mkdir()
-    assert skctl(env, "apply", "mypreset").returncode == 0
-    assert skctl(env, "apply", "otherp", cwd=other).returncode == 0
+    assert skctl(env, "apply", "mypreset", "--symlink").returncode == 0
+    assert skctl(env, "apply", "otherp", "--symlink", cwd=other).returncode == 0
     shutil.rmtree(env["presets"] / "otherp")
 
     res = skctl(env, "doctor", "--all")
@@ -209,7 +213,9 @@ def test_cloned_project_resyncs_without_the_index(env, tmp_path):
 
     res = skctl(env, "apply", "--resync", cwd=clone)
     assert res.returncode == 0, res.stderr
-    assert (clone / ".agents" / "skills" / "tdd").is_symlink()
+    tdd = clone / ".agents" / "skills" / "tdd"
+    assert tdd.is_dir() and not tdd.is_symlink()
+    assert (clone / ".claude" / "skills" / "tdd").is_symlink()
     # Reading the project file re-indexes it, so cross-project commands see it.
     assert str(clone) in applied(env)
 
@@ -221,8 +227,8 @@ def test_unapply_removes_the_project_file(env):
 
 
 def test_doctor_fix_rewrites_the_project_file(env):
-    assert skctl(env, "apply", "mypreset").returncode == 0
-    assert skctl(env, "apply", "otherp").returncode == 0
+    assert skctl(env, "apply", "mypreset", "--symlink").returncode == 0
+    assert skctl(env, "apply", "otherp", "--symlink").returncode == 0
     shutil.rmtree(env["presets"] / "otherp")
 
     assert skctl(env, "doctor", "--fix").returncode == 0

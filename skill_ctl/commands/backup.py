@@ -456,7 +456,7 @@ def backup_pull(
 def restore_global(before_entries: set[tuple[str, str]], yes: bool, force: bool) -> None:
     """Install the pulled global skills, asking before it discards unsaved local ones."""
     removed = before_entries - backed_up_global_entries()
-    unsaved = unsaved_global_paths(removed)
+    unsaved = unsaved_global_paths(removed, force=force)
     if unsaved:
         print_warn("Restoring replaces or deletes global skills with changes not in the backup:")
         for path in unsaved:

@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -378,8 +379,6 @@ def test_sync_global_skills_two_way_add_merge_and_delete(tmp_path, remote):
         ) == "# humanizer\n"
 
     # Deleting a global skill on Device 2 and syncing removes it on Device 1 too
-    import shutil
-
     shutil.rmtree(Path(second["HOME"]) / ".agents" / "skills" / "caveman")
     run(second, "sync", "-g")
     run(first, "sync", "-g")
@@ -461,8 +460,6 @@ def test_enabling_global_sync_preserves_skills_downloaded_without_restoring(
 
 
 def test_global_sync_after_plain_sync_restores_remote_edits_and_deletions(tmp_path, remote):
-    import shutil
-
     first, second = pair(tmp_path, remote)
     global_skill(first, "shared", "# Original\n")
     global_skill(first, "deleted", "# Delete me\n")
@@ -596,8 +593,6 @@ def test_global_sync_keeps_links_to_skills_stored_elsewhere(tmp_path, remote):
 
 @pytest.mark.parametrize("change", ["edit", "delete"])
 def test_global_restore_requires_approval_to_discard_local_edits(tmp_path, remote, change):
-    import shutil
-
     first, second = pair(tmp_path, remote)
     global_skill(first, "shared", "# Original\n")
     run(first, "sync", "-g")
@@ -678,8 +673,6 @@ def test_global_push_does_not_revert_newer_downloaded_skills(tmp_path, remote):
 
 
 def test_global_push_uploads_local_edits_and_deletions(tmp_path, remote):
-    import shutil
-
     first, second = pair(tmp_path, remote)
     global_skill(first, "shared", "# v1\n")
     global_skill(first, "old")
@@ -694,8 +687,6 @@ def test_global_push_uploads_local_edits_and_deletions(tmp_path, remote):
 
 
 def test_global_push_does_not_bring_back_a_deleted_skill(tmp_path, remote):
-    import shutil
-
     first, second = pair(tmp_path, remote)
     global_skill(first, "shared")
     run(first, "sync", "-g")
@@ -896,3 +887,88 @@ def test_restore_global_preserves_matching_non_agents_dir_and_cross_dir_symlinks
     assert (home / ".agents/skills/shared/SKILL.md").read_text(encoding="utf-8") == "# v1\n"
     assert (home / ".claude/skills/shared/SKILL.md").read_text(encoding="utf-8") == "# v2\n"
     assert global_skills.uncommitted_global_changes(config) == []
+
+
+@pytest.fixture
+def preset_devices(tmp_path, remote):
+    """Two synced devices; the first has preset 'demo' copied into its global folders."""
+    first, second = pair(tmp_path, remote)
+    run(first, "apply", "demo", "-g", "-a", "universal")
+    run(first, "apply", "demo", "-g", "-a", "claude")
+    return first, second
+
+
+def preset_copy(env, name="tdd"):
+    return Path(env["HOME"]) / ".agents" / "skills" / name
+
+
+def test_global_sync_does_not_upload_preset_copies(preset_devices):
+    first, second = preset_devices
+    assert preset_copy(first).is_dir() and not preset_copy(first).is_symlink()
+    run(first, "backup", "push", "-g")
+    run(first, "sync", "-g")
+    run(second, "sync", "-g")
+    assert not (base(first) / "global").exists()
+    assert not preset_copy(second).exists()
+
+    # An edited copy is still the preset's, but the edit must not be silently unprotected.
+    (preset_copy(first) / "SKILL.md").write_text("# edited\n", encoding="utf-8")
+    assert "Not backed up" in run(first, "sync", "-g")
+    assert not (base(first) / "global").exists()
+    assert (preset_copy(first) / "SKILL.md").read_text(encoding="utf-8") == "# edited\n"
+
+
+def test_applying_and_removing_a_preset_never_touches_another_devices_skill(preset_devices):
+    first, second = preset_devices
+    preset_copy(second).mkdir(parents=True)
+    (preset_copy(second) / "SKILL.md").write_text("# standalone\n", encoding="utf-8")
+    run(second, "sync", "-g")
+
+    assert "Kept existing preset copy" in run(first, "sync", "-g")
+    assert (preset_copy(first) / "SKILL.md").read_text(encoding="utf-8") == "# tdd\n"
+    run(second, "sync", "-g")
+    assert (preset_copy(second) / "SKILL.md").read_text(encoding="utf-8") == "# standalone\n"
+
+    # The standalone skill disappearing from the backup must not take the preset's copy along.
+    shutil.rmtree(preset_copy(second))
+    run(second, "sync", "-g")
+    run(first, "sync", "-g")
+    assert preset_copy(first).is_dir()
+
+
+def test_preset_copies_an_older_version_uploaded_stay_in_the_backup(preset_devices):
+    first, second = preset_devices
+    applied = base(first) / "applied.json"
+    record = applied.read_text(encoding="utf-8")
+    applied.unlink()  # Without a record the copy is uploaded, as versions up to 0.2.13 did.
+    run(first, "sync", "-g")
+    run(second, "sync", "-g")
+    assert preset_copy(second).is_dir()
+
+    applied.write_text(record, encoding="utf-8")
+    for env in (first, second, first):
+        run(env, "sync", "-g")
+        assert preset_copy(env).is_dir()
+    assert (base(second) / "global/.agents/skills/tdd").is_dir()
+
+
+def test_forced_global_pull_replaces_a_preset_copy_and_its_record(preset_devices):
+    first, second = preset_devices
+    preset_copy(second).mkdir(parents=True)
+    (preset_copy(second) / "SKILL.md").write_text("# standalone\n", encoding="utf-8")
+    run(second, "sync", "-g")
+    (preset_copy(first) / "SKILL.md").write_text("# edited\n", encoding="utf-8")
+
+    refused = run(first, "backup", "pull", "-g", "--force", ok=False)
+    assert "requires confirmation" in refused
+    output = run(first, "backup", "pull", "-g", "--force", "--yes")
+    assert "changes not in the backup" in output
+    assert (preset_copy(first) / "SKILL.md").read_text(encoding="utf-8") == "# standalone\n"
+
+    # It is a standalone skill from here on: edits sync, and unapply leaves it alone.
+    (preset_copy(first) / "SKILL.md").write_text("# standalone v2\n", encoding="utf-8")
+    run(first, "sync", "-g")
+    run(second, "sync", "-g")
+    assert (preset_copy(second) / "SKILL.md").read_text(encoding="utf-8") == "# standalone v2\n"
+    run(first, "unapply", "demo", "-g", "--yes", "--force")
+    assert preset_copy(first).is_dir()
