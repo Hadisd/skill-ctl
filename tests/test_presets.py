@@ -2147,7 +2147,10 @@ def test_status_reports_copy_internal_link_and_broken_internal_link(env):
 def test_apply_skips_internal_link_when_secondary_dir_aliases_canonical(env):
     (env["proj"] / ".agents/skills").mkdir(parents=True)
     (env["proj"] / ".claude").mkdir(parents=True)
-    (env["proj"] / ".claude/skills").symlink_to("../.agents/skills", target_is_directory=True)
+    # Windows cannot follow a link whose target uses forward slashes.
+    (env["proj"] / ".claude/skills").symlink_to(
+        Path("..", ".agents", "skills"), target_is_directory=True
+    )
 
     res = skctl(env, "apply", "mypreset", "-s", "tdd")
     assert res.returncode == 0, res.stderr
