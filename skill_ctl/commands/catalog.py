@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -134,6 +135,7 @@ def row_colors() -> dict[str, str]:
 
 
 _GH_TOKEN_CACHE: Optional[str] = None
+_GH_TOKEN_LOCK = threading.Lock()
 
 
 def get_github_token() -> Optional[str]:
@@ -142,23 +144,23 @@ def get_github_token() -> Optional[str]:
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     if token:
         return token
-    if _GH_TOKEN_CACHE is not None:
-        return _GH_TOKEN_CACHE if _GH_TOKEN_CACHE else None
-    if shutil.which("gh"):
-        try:
-            res = subprocess.run(
-                ["gh", "auth", "token"],
-                capture_output=True,
-                text=True,
-                timeout=2.0,
-            )
-            if res.returncode == 0 and res.stdout.strip():
-                _GH_TOKEN_CACHE = res.stdout.strip()
-                return _GH_TOKEN_CACHE
-        except Exception:
-            pass
-    _GH_TOKEN_CACHE = ""
-    return None
+    # A preview downloads several files at once; only the first thread should start gh.
+    with _GH_TOKEN_LOCK:
+        if _GH_TOKEN_CACHE is None:
+            _GH_TOKEN_CACHE = ""
+            if shutil.which("gh"):
+                try:
+                    res = subprocess.run(
+                        ["gh", "auth", "token"],
+                        capture_output=True,
+                        text=True,
+                        timeout=2.0,
+                    )
+                    if res.returncode == 0:
+                        _GH_TOKEN_CACHE = res.stdout.strip()
+                except Exception:
+                    pass
+        return _GH_TOKEN_CACHE or None
 
 
 def get_json(url: str, timeout: float = 10) -> dict:

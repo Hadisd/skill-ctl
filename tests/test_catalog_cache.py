@@ -277,3 +277,26 @@ def test_get_github_token_from_gh_cli(monkeypatch):
     token = catalog.get_github_token()
     assert token == "gh_auth_token_789"
     assert catalog._GH_TOKEN_CACHE == "gh_auth_token_789"
+
+
+def test_parallel_downloads_ask_gh_for_the_token_once(monkeypatch):
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(catalog, "_GH_TOKEN_CACHE", None)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.setattr(catalog.shutil, "which", lambda cmd: "/usr/bin/gh")
+    calls = []
+
+    def fake_run(*args, **kwargs):
+        calls.append(args)
+        time.sleep(0.05)
+        return SimpleNamespace(returncode=0, stdout="token\n")
+
+    monkeypatch.setattr(catalog.subprocess, "run", fake_run)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        tokens = list(pool.map(lambda _: catalog.get_github_token(), range(8)))
+    assert tokens == ["token"] * 8
+    assert len(calls) == 1

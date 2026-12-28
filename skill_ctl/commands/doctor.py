@@ -45,9 +45,12 @@ def broken_links(project: Path, rel_dirs: list) -> list[Path]:
         except (OSError, RuntimeError, ValueError):
             continue
         for entry in entries:
-            if not skill_destination_is_safe(project, rel_dir, entry.name):
-                continue
-            if entry.is_symlink() and not entry.exists():
+            # The boundary check resolves several paths, so only broken links pay for it.
+            if (
+                entry.is_symlink()
+                and not entry.exists()
+                and skill_destination_is_safe(project, rel_dir, entry.name)
+            ):
                 found.append(entry)
     return found
 
