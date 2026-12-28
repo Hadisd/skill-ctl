@@ -113,8 +113,8 @@ def test_unapply_does_not_steal_unrelated_or_other_preset_skills(tmp_path, monke
 
 
 def test_local_search_with_preset_filter_applies_to_project(tmp_path, monkeypatch):
-    from skill_ctl import search as search_mod
     from skill_ctl.commands import preset_apply as presets_mod
+    from skill_ctl.commands import search as search_mod
     from skill_ctl.core import registry
 
     presets_dir = tmp_path / "presets"
@@ -147,7 +147,7 @@ def test_local_search_with_preset_filter_applies_to_project(tmp_path, monkeypatc
 
 
 def test_offer_add_and_edit_preset_pass_remote_only(tmp_path, monkeypatch):
-    from skill_ctl import presets as presets_mod
+    from skill_ctl.commands import presets as presets_mod
 
     presets_dir = tmp_path / "presets"
     preset_dir = presets_dir / "demo"
@@ -156,7 +156,7 @@ def test_offer_add_and_edit_preset_pass_remote_only(tmp_path, monkeypatch):
     monkeypatch.setattr(presets_mod.sys.stdin, "isatty", lambda: True)
 
     calls = []
-    monkeypatch.setattr("skill_ctl.search.search", lambda **kw: calls.append(kw))
+    monkeypatch.setattr("skill_ctl.commands.search.search", lambda **kw: calls.append(kw))
     monkeypatch.setattr(presets_mod.Prompt, "ask", lambda *a, **k: "2")
     presets_mod.offer_add_after_create("demo", preset_dir, {"prompts": {}})
     assert calls == [{"preset": "demo", "remote_only": True}]
@@ -536,8 +536,8 @@ def test_restore_global_skills_updates_symlinked_dir_and_replaces_file_collision
 
 
 def test_search_global_only_and_alt_x_cleanup(tmp_path, monkeypatch):
-    from skill_ctl import presets as presets_mod
-    from skill_ctl import search as search_mod
+    from skill_ctl.commands import presets as presets_mod
+    from skill_ctl.commands import search as search_mod
     from skill_ctl.core import registry
 
     home = tmp_path / "home"

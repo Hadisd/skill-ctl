@@ -87,7 +87,7 @@ def test_fzf_keeps_columns_and_prioritizes_names_when_typing(
         )
     script = (
         f"import sys, json; sys.path.insert(0, {str(REPO_ROOT)!r}); "
-        "from skill_ctl.picker import pick_with_fzf; "
+        "from skill_ctl.ui.picker import pick_with_fzf; "
         f"chosen, ran = pick_with_fzf({candidates!r}, query={query if initial_query else ''!r}); "
         "print('PICKED=' + json.dumps([row['skill'] for row in chosen]), flush=True)"
     )

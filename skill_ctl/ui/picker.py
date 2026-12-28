@@ -18,16 +18,16 @@ from datetime import date
 from pathlib import Path
 from typing import Optional
 
-from skill_ctl.config import global_skill_dirs, load_config
-from skill_ctl.constants import (
+from skill_ctl.core.config import global_skill_dirs, load_config
+from skill_ctl.core.constants import (
     BASE_DIR,
     PREVIEW_TOGGLE_BIND,
     preview_window_options,
 )
-from skill_ctl.picker_filter import prioritize_names
-from skill_ctl.theme import bat_theme, fzf_color_arg, picker_ansi
 from skill_ctl.ui import print_warn
 from skill_ctl.ui.formatting import format_relative_time, shell_quote
+from skill_ctl.ui.picker_filter import prioritize_names
+from skill_ctl.ui.theme import bat_theme, fzf_color_arg, picker_ansi
 
 # Descriptions are truncated for fzf, whose lines cannot wrap. The preview pane
 # shows the whole SKILL.md anyway.
@@ -377,7 +377,7 @@ def pick(rows: list, header: Optional[str] = None, action: str = "apply", query:
             return chosen
         print_warn("fzf could not run here; falling back to a numbered list.")
 
-    from skill_ctl.prompts import prompt_skills
+    from skill_ctl.ui.prompts import prompt_skills
 
     labels = [f"{row.get('location', row['preset'])}/{row['skill']}" for row in rows]
     chosen_labels = set(prompt_skills(labels, action=action))

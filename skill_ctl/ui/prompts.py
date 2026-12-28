@@ -7,16 +7,17 @@ from typing import Optional
 
 from rich.prompt import Prompt
 
-from skill_ctl.config import load_config
-from skill_ctl.constants import ALL_PRESETS, PREVIEW_TOGGLE_BIND, preview_window_options
-from skill_ctl.registry import load_applied
-from skill_ctl.skillscan import get_preset_skills
-from skill_ctl.theme import THEMES, canonical_theme_name, fzf_color_arg, is_valid_theme
+from skill_ctl.core.config import load_config
+from skill_ctl.core.constants import ALL_PRESETS, PREVIEW_TOGGLE_BIND, preview_window_options
+from skill_ctl.core.registry import load_applied
+from skill_ctl.core.skillscan import get_preset_skills
 from skill_ctl.ui import console, print_error, print_warn
+from skill_ctl.ui.formatting import preset_overview
+from skill_ctl.ui.theme import THEMES, canonical_theme_name, fzf_color_arg, is_valid_theme
 
 ALL_SKILLS = "0"
 
-from skill_ctl.picker import preview_markdown_command as _preview_markdown_command
+from skill_ctl.ui.picker import preview_markdown_command as _preview_markdown_command
 
 
 def _ask(label: str, **kwargs: object) -> str:
@@ -69,28 +70,7 @@ def _browse_preset_choices(
             skills = sorted(get_preset_skills(preset_dir).keys()) if preset_dir else []
             projects = sorted(path for path, presets in applied_map.items() if name in presets)
             preview = previews / str(index)
-            md = [
-                f"# {name}",
-                "",
-                f"**Location:** `{preset_dir}`" if preset_dir else "",
-                "",
-            ]
-            if projects:
-                md.append(f"### Applied Projects ({len(projects)})")
-                for project in projects:
-                    md.append(f"- `{project}`")
-                md.append("")
-            else:
-                md.append("### Applied Projects\n*(none)*\n")
-
-            if skills:
-                md.append(f"### Skills ({len(skills)})")
-                for skill in skills:
-                    md.append(f"- **{skill}**")
-                md.append("")
-            else:
-                md.append("### Skills\n*(none)*\n")
-
+            md = preset_overview(name, preset_dir, projects, skills)
             preview.write_text("\n".join(md).strip() + "\n", encoding="utf-8")
             marker = " *" if name == default_preset else ""
             rows.append(f"{index}\t{name}{marker}\t{preview}")

@@ -8,7 +8,9 @@ import zipfile
 from pathlib import Path
 from typing import Optional
 
-from skill_ctl.archive import (
+from skill_ctl.commands.backup import maybe_auto_push
+from skill_ctl.commands.preset_paths import preset_path as resolve_preset_path
+from skill_ctl.core.archive import (
     copy_preset,
     preset_changes,
     preset_files,
@@ -16,15 +18,14 @@ from skill_ctl.archive import (
     replace_directory_atomically,
     safe_extract_preset,
 )
-from skill_ctl.archive import export_preset as write_archive
-from skill_ctl.backup import maybe_auto_push
-from skill_ctl.commands.preset_paths import preset_path as resolve_preset_path
-from skill_ctl.config import load_config
-from skill_ctl.constants import PRESETS_DIR, PREVIEW_TOGGLE_BIND, preview_window_options
-from skill_ctl.picker import preview_markdown_command, wants_picker
-from skill_ctl.skillscan import get_preset_skills
-from skill_ctl.theme import fzf_color_arg, picker_ansi
+from skill_ctl.core.archive import export_preset as write_archive
+from skill_ctl.core.config import load_config
+from skill_ctl.core.constants import PRESETS_DIR, PREVIEW_TOGGLE_BIND, preview_window_options
+from skill_ctl.core.skillscan import get_preset_skills
 from skill_ctl.ui import console, print_error, print_header, print_success, print_warn
+from skill_ctl.ui.formatting import skills_section
+from skill_ctl.ui.picker import preview_markdown_command, wants_picker
+from skill_ctl.ui.theme import fzf_color_arg, picker_ansi
 
 
 def _preset_path(preset_name: str) -> Path:
@@ -121,14 +122,7 @@ def remote_preset_preview(preset_dir: Path) -> str:
         f"# {preset_dir.name}",
         "",
     ]
-    if skills:
-        md.append(f"### Skills ({len(skills)})")
-        for skill in skills:
-            md.append(f"- **{skill}**")
-        md.append("")
-    else:
-        md.append("### Skills\n*(none)*\n")
-
+    md += skills_section(skills)
     if files:
         md.append(f"### Files ({len(files)})")
         for path in files:

@@ -639,34 +639,42 @@ def restore_global_skills(
         for name, src_path in skills.items():
             managed_targets.setdefault(real_dir / name, []).append(src_path)
 
+    def already_settled(src: Path, rel_dir: str, name: str, relink: bool = False) -> bool:
+        """Clear the way for a backed-up skill, unless what is installed should stay.
+
+        *relink* replaces even a matching folder, so it can become a link instead.
+        """
+        dst = home / rel_dir / name
+        if keeps_preset_copy(rel_dir, name):
+            return True
+        if dst.is_symlink():
+            if _links_into_presets(dst, presets_dir) and not force:
+                print_warn(f"Kept existing preset link ~/{rel_dir}/{name} (use --force to replace)")
+                return True
+            if _is_matching_link(dst, src, presets_dir, digests, managed_targets):
+                restored_names.add(name)
+                return True
+            dst.unlink()
+        elif dst.exists():
+            if not relink and dst.is_dir() and _matches_backup(src, dst, digests):
+                restored_names.add(name)
+                return True
+            digests.pop(dst.resolve(), None)
+            if dst.is_dir():
+                shutil.rmtree(dst)
+            else:
+                dst.unlink()
+        return False
+
     # 1. Restore ~/.agents/skills first so other agent dirs can link to it when identical
     agents_skills = staged_by_dir.get(".agents/skills", {})
     agents_target_dir = home / ".agents" / "skills"
     if agents_skills:
         restored_dirs.append("~/.agents/skills")
         for name, src_path in sorted(agents_skills.items()):
-            if keeps_preset_copy(".agents/skills", name):
-                continue
             dst = agents_target_dir / name
-            if dst.is_symlink():
-                if _links_into_presets(dst, presets_dir) and not force:
-                    print_warn(
-                        f"Kept existing preset link ~/.agents/skills/{name} (use --force to replace)"
-                    )
-                    continue
-                if _is_matching_link(dst, src_path, presets_dir, digests, managed_targets):
-                    restored_names.add(name)
-                    continue
-                dst.unlink()
-            elif dst.exists():
-                if dst.is_dir() and _matches_backup(src_path, dst, digests):
-                    restored_names.add(name)
-                    continue
-                digests.pop(dst.resolve(), None)
-                if dst.is_dir():
-                    shutil.rmtree(dst)
-                else:
-                    dst.unlink()
+            if already_settled(src_path, ".agents/skills", name):
+                continue
             dst.parent.mkdir(parents=True, exist_ok=True)
             _copy_skill(src_path, dst)
             restored_names.add(name)
@@ -684,28 +692,9 @@ def restore_global_skills(
                 if name in agents_skills:
                     restored_names.add(name)
                     continue
-                if keeps_preset_copy(rel_dir, name):
+                if already_settled(src_path, rel_dir, name):
                     continue
                 dst = target_dir / name
-                if dst.is_symlink():
-                    if _links_into_presets(dst, presets_dir) and not force:
-                        print_warn(
-                            f"Kept existing preset link ~/{rel_dir}/{name} (use --force to replace)"
-                        )
-                        continue
-                    if _is_matching_link(dst, src_path, presets_dir, digests, managed_targets):
-                        restored_names.add(name)
-                        continue
-                    dst.unlink()
-                elif dst.exists():
-                    if dst.is_dir() and _matches_backup(src_path, dst, digests):
-                        restored_names.add(name)
-                        continue
-                    digests.pop(dst.resolve(), None)
-                    if dst.is_dir():
-                        shutil.rmtree(dst)
-                    else:
-                        dst.unlink()
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 _copy_skill(src_path, dst)
                 restored_names.add(name)
@@ -713,8 +702,6 @@ def restore_global_skills(
 
         target_dir.mkdir(parents=True, exist_ok=True)
         for name, src_path in sorted(skills.items()):
-            if keeps_preset_copy(rel_dir, name):
-                continue
             dst = target_dir / name
             canonical = agents_target_dir / name
             can_link = (
@@ -723,25 +710,8 @@ def restore_global_skills(
                 and canonical.resolve() not in preset_copies
                 and _digest_once(src_path, digests) == _digest_once(canonical.resolve(), digests)
             )
-            if dst.is_symlink():
-                if _links_into_presets(dst, presets_dir) and not force:
-                    print_warn(
-                        f"Kept existing preset link ~/{rel_dir}/{name} (use --force to replace)"
-                    )
-                    continue
-                if _is_matching_link(dst, src_path, presets_dir, digests, managed_targets):
-                    restored_names.add(name)
-                    continue
-                dst.unlink()
-            elif dst.exists():
-                if not can_link and dst.is_dir() and _matches_backup(src_path, dst, digests):
-                    restored_names.add(name)
-                    continue
-                digests.pop(dst.resolve(), None)
-                if dst.is_dir():
-                    shutil.rmtree(dst)
-                else:
-                    dst.unlink()
+            if already_settled(src_path, rel_dir, name, relink=can_link):
+                continue
 
             linked = False
             if can_link:

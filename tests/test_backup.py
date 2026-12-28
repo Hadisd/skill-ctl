@@ -53,7 +53,7 @@ def skctl(env, *args, **kwargs):
 
 
 def test_github_repo_shorthand_becomes_a_clone_url():
-    from skill_ctl.presets import github_repo_url
+    from skill_ctl.commands.preset_remote import github_repo_url
 
     assert github_repo_url("owner/presets") == "https://github.com/owner/presets.git"
 

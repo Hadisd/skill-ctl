@@ -22,16 +22,16 @@ import yaml
 from rich.prompt import Confirm, Prompt
 from rich.table import Table
 
-from skill_ctl.config import (
+from skill_ctl.core.config import (
     DEFAULT_MIN_RELEVANCE,
     DEFAULT_SEARCH_LIMIT,
     get_search_remotes,
     load_config,
 )
-from skill_ctl.constants import BASE_DIR, PREVIEW_TOGGLE_BIND, preview_window_options
-from skill_ctl.theme import bat_theme, fzf_color_arg, picker_ansi
+from skill_ctl.core.constants import BASE_DIR, PREVIEW_TOGGLE_BIND, preview_window_options
 from skill_ctl.ui import console, print_error, print_header, print_warn
 from skill_ctl.ui.formatting import format_relative_time, shell_quote
+from skill_ctl.ui.theme import bat_theme, fzf_color_arg, picker_ansi
 
 CACHE_DIR = BASE_DIR / "cache"
 QUERY_CACHE_DIR = CACHE_DIR / "queries"
@@ -905,7 +905,7 @@ def choose_repo_skills(source: str, skills: list[str]) -> list[str]:
             return []
         return [line.strip() for line in result.stdout.splitlines() if line.strip()]
     else:
-        from skill_ctl.prompts import prompt_skills
+        from skill_ctl.ui.prompts import prompt_skills
 
         try:
             return prompt_skills(skills, action="install")

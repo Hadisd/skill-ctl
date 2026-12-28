@@ -8,19 +8,19 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT))
 
-from skill_ctl import picker as picker_mod  # noqa: E402
-from skill_ctl import ui as ui_mod  # noqa: E402
+from skill_ctl.ui import picker as picker_mod  # noqa: E402
+from skill_ctl.ui import prompts as prompts_mod  # noqa: E402
 
 
 def answer(monkeypatch, *replies):
     """Feed the prompts canned answers, one per Prompt.ask call."""
     queue = list(replies)
-    monkeypatch.setattr(ui_mod.Prompt, "ask", lambda *a, **k: queue.pop(0))
+    monkeypatch.setattr(prompts_mod.Prompt, "ask", lambda *a, **k: queue.pop(0))
 
 
 def test_zero_picks_every_skill(monkeypatch):
     answer(monkeypatch, "0")
-    assert ui_mod.prompt_skills(["review", "tdd"]) == ["review", "tdd"]
+    assert prompts_mod.prompt_skills(["review", "tdd"]) == ["review", "tdd"]
 
 
 def test_zero_is_the_default_so_enter_still_means_all(monkeypatch, capsys):
@@ -31,8 +31,8 @@ def test_zero_is_the_default_so_enter_still_means_all(monkeypatch, capsys):
         seen["default"] = kwargs.get("default")
         return kwargs.get("default")
 
-    monkeypatch.setattr(ui_mod.Prompt, "ask", fake_ask)
-    assert ui_mod.prompt_skills(["review", "tdd"]) == ["review", "tdd"]
+    monkeypatch.setattr(prompts_mod.Prompt, "ask", fake_ask)
+    assert prompts_mod.prompt_skills(["review", "tdd"]) == ["review", "tdd"]
     assert seen["default"] == "0"
 
     out = capsys.readouterr().out
@@ -42,19 +42,19 @@ def test_zero_is_the_default_so_enter_still_means_all(monkeypatch, capsys):
 
 def test_zero_wins_over_anything_else_on_the_line(monkeypatch):
     answer(monkeypatch, "2 0")
-    assert ui_mod.prompt_skills(["review", "tdd"]) == ["review", "tdd"]
+    assert prompts_mod.prompt_skills(["review", "tdd"]) == ["review", "tdd"]
 
 
 def test_skill_numbering_is_unchanged_by_the_zero_entry(monkeypatch):
     answer(monkeypatch, "2")
-    assert ui_mod.prompt_skills(["review", "tdd"]) == ["tdd"]
+    assert prompts_mod.prompt_skills(["review", "tdd"]) == ["tdd"]
 
 
 def test_a_line_of_typos_still_applies_nothing(monkeypatch):
     """0 or a blank line mean everything; a mistake must not."""
     answer(monkeypatch, "nope")
     with pytest.raises(SystemExit) as exit_info:
-        ui_mod.prompt_skills(["review", "tdd"])
+        prompts_mod.prompt_skills(["review", "tdd"])
     assert exit_info.value.code == 1
 
 
@@ -66,18 +66,18 @@ def test_preset_prompt_leads_with_all_presets_as_the_default(monkeypatch, capsys
         seen["default"] = kwargs.get("default")
         return kwargs.get("default")
 
-    monkeypatch.setattr(ui_mod.Prompt, "ask", fake_ask)
-    assert ui_mod.prompt_preset(["frontend", "writing"]) == ui_mod.ALL_PRESETS
+    monkeypatch.setattr(prompts_mod.Prompt, "ask", fake_ask)
+    assert prompts_mod.prompt_preset(["frontend", "writing"]) == prompts_mod.ALL_PRESETS
     assert seen["default"] == "0"
     assert "0) all presets" in capsys.readouterr().out
 
 
 def test_preset_prompt_still_takes_a_number_or_a_name(monkeypatch):
     answer(monkeypatch, "2")
-    assert ui_mod.prompt_preset(["frontend", "writing"]) == "writing"
+    assert prompts_mod.prompt_preset(["frontend", "writing"]) == "writing"
 
     answer(monkeypatch, "frontend")
-    assert ui_mod.prompt_preset(["frontend", "writing"]) == "frontend"
+    assert prompts_mod.prompt_preset(["frontend", "writing"]) == "frontend"
 
 
 def test_destination_menu_combines_default_pick_and_create(monkeypatch, tmp_path, capsys):
@@ -92,9 +92,9 @@ def test_destination_menu_combines_default_pick_and_create(monkeypatch, tmp_path
             seen["choices"] = kwargs["choices"]
         return kwargs.get("default")
 
-    monkeypatch.setattr(ui_mod.Prompt, "ask", fake_ask)
+    monkeypatch.setattr(prompts_mod.Prompt, "ask", fake_ask)
 
-    assert ui_mod.prompt_destination(presets, "default") == (None, True, False)
+    assert prompts_mod.prompt_destination(presets, "default") == (None, True, False)
     assert seen["choices"] == ["1", "2", "3"]
     assert "Pick from all presets" not in capsys.readouterr().out
 
@@ -102,7 +102,7 @@ def test_destination_menu_combines_default_pick_and_create(monkeypatch, tmp_path
 def test_preset_or_new_has_create_new_as_zero_on_top(monkeypatch, capsys):
     answer(monkeypatch, "0", "brand-new")
     assert (
-        ui_mod.prompt_preset_or_new(["frontend", "writing"], default_preset="default")
+        prompts_mod.prompt_preset_or_new(["frontend", "writing"], default_preset="default")
         == "brand-new"
     )
     out = capsys.readouterr().out
@@ -113,15 +113,15 @@ def test_preset_or_new_has_create_new_as_zero_on_top(monkeypatch, capsys):
 
 def test_preset_or_new_defaults_to_default_preset(monkeypatch):
     answer(monkeypatch, "1")
-    assert ui_mod.prompt_preset_or_new(["frontend"], default_preset="default") == "default"
+    assert prompts_mod.prompt_preset_or_new(["frontend"], default_preset="default") == "default"
 
 
 def test_preset_or_new_selects_existing_or_typed_name(monkeypatch):
     answer(monkeypatch, "2")
-    assert ui_mod.prompt_preset_or_new(["frontend"], default_preset="default") == "frontend"
+    assert prompts_mod.prompt_preset_or_new(["frontend"], default_preset="default") == "frontend"
 
     answer(monkeypatch, "custom-name")
-    assert ui_mod.prompt_preset_or_new(["frontend"], default_preset="default") == "custom-name"
+    assert prompts_mod.prompt_preset_or_new(["frontend"], default_preset="default") == "custom-name"
 
 
 def test_fzf_binds_ctrl_a_to_select_all(monkeypatch):
@@ -166,15 +166,15 @@ def test_prompt_apply_type_defaults_to_specific_skills(monkeypatch):
         seen["choices"] = kwargs.get("choices")
         return kwargs.get("default")
 
-    monkeypatch.setattr(ui_mod.Prompt, "ask", fake_ask)
-    assert ui_mod.prompt_apply_type() == "1"
+    monkeypatch.setattr(prompts_mod.Prompt, "ask", fake_ask)
+    assert prompts_mod.prompt_apply_type() == "1"
     assert seen["default"] == "1"
     assert seen["choices"] == ["1", "2"]
 
 
 def test_prompt_preset_without_all_presets_excludes_zero(monkeypatch, capsys):
     answer(monkeypatch, "1")
-    assert ui_mod.prompt_preset(["frontend", "writing"], include_all=False) == "frontend"
+    assert prompts_mod.prompt_preset(["frontend", "writing"], include_all=False) == "frontend"
     out = capsys.readouterr().out
     assert "0) all presets" not in out
     assert "1) frontend" in out
@@ -184,7 +184,7 @@ def test_prompt_preset_without_all_presets_excludes_zero(monkeypatch, capsys):
 def test_browse_preset_choices(monkeypatch, tmp_path):
     import json
 
-    from skill_ctl.prompts import _browse_preset_choices
+    from skill_ctl.ui.prompts import _browse_preset_choices
 
     presets_dir = tmp_path / "presets"
     p1 = presets_dir / "preset1" / ".agents" / "skills" / "my-skill"
@@ -193,14 +193,14 @@ def test_browse_preset_choices(monkeypatch, tmp_path):
 
     registry = tmp_path / "applied.json"
     registry.write_text(json.dumps({"/some/proj": ["preset1"]}))
-    monkeypatch.setattr("skill_ctl.registry.APPLIED_FILE", registry)
-    monkeypatch.setattr("skill_ctl.prompts.shutil.which", lambda name: "/usr/bin/fzf")
+    monkeypatch.setattr("skill_ctl.core.registry.APPLIED_FILE", registry)
+    monkeypatch.setattr("skill_ctl.ui.prompts.shutil.which", lambda name: "/usr/bin/fzf")
 
     class FakeResult:
         returncode = 0
         stdout = "1\tpreset1\n"
 
-    monkeypatch.setattr("skill_ctl.prompts.subprocess.run", lambda *a, **k: FakeResult())
+    monkeypatch.setattr("skill_ctl.ui.prompts.subprocess.run", lambda *a, **k: FakeResult())
 
     chosen = _browse_preset_choices(["preset1"], {}, presets_dir, extra=("Create new", "Help text"))
     assert chosen == 1

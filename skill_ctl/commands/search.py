@@ -9,19 +9,19 @@ from typing import TYPE_CHECKING, Annotated, Optional
 
 import typer
 
-from skill_ctl.config import load_config, valid_preset_name
-from skill_ctl.constants import PRESETS_DIR
-from skill_ctl.picker import DEFAULT_HEADER, get_global_skills, pick, rows_for
-from skill_ctl.registry import presets_for
-from skill_ctl.runner import run_npx_skills
-from skill_ctl.skillscan import get_preset_skill_paths
-from skill_ctl.skillscan import get_preset_skills as get_preset_skills
+from skill_ctl.core.config import load_config, valid_preset_name
+from skill_ctl.core.constants import PRESETS_DIR
+from skill_ctl.core.registry import presets_for
+from skill_ctl.core.runner import run_npx_skills
+from skill_ctl.core.skillscan import get_preset_skill_paths
+from skill_ctl.core.skillscan import get_preset_skills as get_preset_skills
 from skill_ctl.ui import console, print_error, print_header, print_success, print_warn
+from skill_ctl.ui.picker import DEFAULT_HEADER, get_global_skills, pick, rows_for
 
 if TYPE_CHECKING:
-    from skill_ctl.backup import maybe_auto_push
+    from skill_ctl.commands.backup import maybe_auto_push
     from skill_ctl.commands.preset_apply import apply as apply_preset
-    from skill_ctl.presets import (
+    from skill_ctl.commands.presets import (
         add_installed_to_global,
         ensure_preset_dir,
         preset_path,
@@ -29,7 +29,7 @@ if TYPE_CHECKING:
     )
 
 _ACTION_EXPORTS = {
-    name: ("skill_ctl.presets", target)
+    name: ("skill_ctl.commands.presets", target)
     for name, target in (
         ("add_installed_to_global", "add_installed_to_global"),
         ("ensure_preset_dir", "ensure_preset_dir"),
@@ -38,7 +38,7 @@ _ACTION_EXPORTS = {
     )
 }
 _ACTION_EXPORTS["apply_preset"] = ("skill_ctl.commands.preset_apply", "apply")
-_ACTION_EXPORTS["maybe_auto_push"] = ("skill_ctl.backup", "maybe_auto_push")
+_ACTION_EXPORTS["maybe_auto_push"] = ("skill_ctl.commands.backup", "maybe_auto_push")
 
 
 def __getattr__(name: str):
@@ -239,7 +239,7 @@ def search(
 
         catalog_kwargs = {"limit": limit} if limit is not None else {}
         if json_output:
-            from skill_ctl.catalog import search as catalog_search
+            from skill_ctl.commands.catalog import search as catalog_search
 
             results = catalog_search(
                 query or "", owner=owner, remotes=remotes_filter, **catalog_kwargs
@@ -251,8 +251,8 @@ def search(
             print_error("skctl search is interactive; run it in a terminal or use --json.")
             sys.exit(1)
 
-        from skill_ctl.catalog import choose as choose_catalog_skill
-        from skill_ctl.catalog import inspect as inspect_catalog_skill
+        from skill_ctl.commands.catalog import choose as choose_catalog_skill
+        from skill_ctl.commands.catalog import inspect as inspect_catalog_skill
 
         cart: list[dict] = []
         current_query = query or ""
@@ -284,8 +284,8 @@ def search(
             )
 
             if action == "alt-p" and not target_preset:
-                from skill_ctl.constants import PRESETS_DIR
-                from skill_ctl.prompts import prompt_preset_or_new
+                from skill_ctl.core.constants import PRESETS_DIR
+                from skill_ctl.ui.prompts import prompt_preset_or_new
 
                 names = (
                     sorted(p.name for p in PRESETS_DIR.iterdir() if p.is_dir())
@@ -309,8 +309,8 @@ def search(
 
                 should_prompt = (action == "alt-a") or (ask_dest and default_dest == "prompt")
                 if should_prompt and sys.stdin.isatty():
-                    from skill_ctl.constants import PRESETS_DIR
-                    from skill_ctl.prompts import prompt_destination
+                    from skill_ctl.core.constants import PRESETS_DIR
+                    from skill_ctl.ui.prompts import prompt_destination
 
                     dest_res = prompt_destination(
                         PRESETS_DIR,
@@ -546,9 +546,9 @@ def search(
         return
 
     if action == "alt-p":
-        from skill_ctl.constants import PRESETS_DIR
-        from skill_ctl.presets import install_skills_into_preset
-        from skill_ctl.prompts import prompt_preset_or_new
+        from skill_ctl.commands.presets import install_skills_into_preset
+        from skill_ctl.core.constants import PRESETS_DIR
+        from skill_ctl.ui.prompts import prompt_preset_or_new
 
         names = (
             sorted(p.name for p in PRESETS_DIR.iterdir() if p.is_dir())
@@ -569,8 +569,8 @@ def search(
     elif action == "alt-g":
         add_installed_to_global(load_config(), skill=",".join(r["skill"] for r in chosen))
     elif action == "alt-a":
-        from skill_ctl.constants import PRESETS_DIR
-        from skill_ctl.prompts import prompt_destination
+        from skill_ctl.core.constants import PRESETS_DIR
+        from skill_ctl.ui.prompts import prompt_destination
 
         config = load_config()
         default_p = config.get("default_preset", "default")
@@ -582,7 +582,7 @@ def search(
         elif is_global_dest:
             add_installed_to_global(config, skill=",".join(r["skill"] for r in chosen))
         elif dest_preset:
-            from skill_ctl.presets import install_skills_into_preset
+            from skill_ctl.commands.presets import install_skills_into_preset
 
             target_dir = ensure_preset_dir(dest_preset)
             added = install_skills_into_preset(dest_preset, target_dir, chosen)

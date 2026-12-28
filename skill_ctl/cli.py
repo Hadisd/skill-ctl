@@ -16,10 +16,10 @@ if __package__ is None or __package__ == "":
     if str(parent) not in sys.path:
         sys.path.insert(0, str(parent))
 
-from skill_ctl.config import ensure_config, load_config
-from skill_ctl.constants import BASE_DIR, PRESETS_DIR, SELECT_INTERACTIVELY
-from skill_ctl.theme import install_typer_styling
+from skill_ctl.core.config import ensure_config, load_config
+from skill_ctl.core.constants import BASE_DIR, PRESETS_DIR, SELECT_INTERACTIVELY
 from skill_ctl.ui import console, set_theme
+from skill_ctl.ui.theme import install_typer_styling
 
 SUBCOMMAND_LOADERS = {
     "add": ("skill_ctl.commands.skills", "add"),
@@ -43,24 +43,6 @@ SUBCOMMAND_LOADERS = {
 }
 
 
-_LAZY_EXPORTS = {
-    **{func_name: (mod_name, func_name) for mod_name, func_name in SUBCOMMAND_LOADERS.values()},
-    **{cmd.replace("-", "_"): loader for cmd, loader in SUBCOMMAND_LOADERS.items()},
-    "edit_preset": ("skill_ctl.presets", "edit_preset"),
-    "get_preset_skills": ("skill_ctl.presets", "get_preset_skills"),
-}
-
-
-def __getattr__(name: str):
-    if name in _LAZY_EXPORTS:
-        mod_name, func_name = _LAZY_EXPORTS[name]
-        module = __import__(mod_name, fromlist=[func_name])
-        val = getattr(module, func_name)
-        globals()[name] = val
-        return val
-    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
-
-
 def get_all_commands() -> dict:
     commands = {}
     for cmd, (mod, func_name) in SUBCOMMAND_LOADERS.items():
@@ -81,8 +63,8 @@ ROOT_COMMAND_GROUPS = (
         "Preset workflow",
         (
             ("add", "Install a skill into a preset, project, or global folders"),
-            ("apply", "Link a preset into the current project"),
-            ("unapply", "Remove a preset's links from the current project"),
+            ("apply", "Install a preset into the current project"),
+            ("unapply", "Remove a preset's skills from the current project"),
             ("diff", "Show differences between project skills and a preset"),
             ("presets", "Browse and manage presets"),
         ),
@@ -257,7 +239,7 @@ def print_project_context() -> None:
     except (ValueError, AttributeError):
         project_path = str(cwd)
 
-    from skill_ctl.registry import read_project_file
+    from skill_ctl.core.registry import read_project_file
 
     applied = read_project_file(cwd)
     console.print()
@@ -306,7 +288,7 @@ def print_status_summary() -> None:
     except OSError:
         pass
 
-    from skill_ctl.skillscan import get_preset_skills
+    from skill_ctl.core.skillscan import get_preset_skills
 
     preset_dirs = (
         sorted(d for d in PRESETS_DIR.iterdir() if d.is_dir()) if PRESETS_DIR.is_dir() else []

@@ -9,9 +9,9 @@ from rich import box
 from rich.table import Table
 
 from skill_ctl.commands.preset_paths import preset_path as resolve_preset_path
-from skill_ctl.config import load_config, project_skill_dirs
-from skill_ctl.constants import PRESETS_DIR
-from skill_ctl.registry import load_applied, placement_mode, presets_for
+from skill_ctl.core.config import load_config, project_skill_dirs
+from skill_ctl.core.constants import PRESETS_DIR
+from skill_ctl.core.registry import load_applied, placement_mode, presets_for
 from skill_ctl.ui import console, print_header
 
 

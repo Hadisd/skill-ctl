@@ -10,26 +10,32 @@ import typer
 from rich.markup import escape
 from rich.prompt import Confirm
 
-from skill_ctl.backup import maybe_auto_push
-from skill_ctl.config import (
+from skill_ctl.commands.agent_targets import check_agent_name
+from skill_ctl.commands.backup import maybe_auto_push
+from skill_ctl.commands.presets import (
+    ensure_preset_dir,
+    get_preset_skills,
+    preset_path,
+    remove_skills_from_preset,
+)
+from skill_ctl.core.config import (
     all_target_dirs,
     global_skill_dirs,
     load_config,
     project_skill_dirs,
     valid_preset_name,
 )
-from skill_ctl.constants import PRESETS_DIR
+from skill_ctl.core.constants import PRESETS_DIR
 from skill_ctl.core.linker import prune_empty_dirs, prune_lockfile, skill_destination_is_safe
-from skill_ctl.picker import DEFAULT_HEADER, pick, rows_for, wants_picker
-from skill_ctl.presets import (
-    ensure_preset_dir,
-    get_preset_skills,
-    preset_path,
-    remove_skills_from_preset,
+from skill_ctl.core.runner import get_detected_global_agents, run_npx_skills
+from skill_ctl.core.scanner import (
+    _display_path,
+    _format_agents_summary,
+    scan_installed_skills,
 )
-from skill_ctl.prompts import prompt_destination, prompt_skills
-from skill_ctl.runner import get_detected_global_agents, run_npx_skills
 from skill_ctl.ui import console, print_error, print_header, print_success, print_warn
+from skill_ctl.ui.picker import DEFAULT_HEADER, pick, rows_for, wants_picker
+from skill_ctl.ui.prompts import prompt_destination, prompt_skills
 
 
 def add(
@@ -117,27 +123,19 @@ def add(
             preset = default_preset_name
 
     if package is None:
-        from skill_ctl.search import search
+        from skill_ctl.commands.search import search
 
         search(preset=preset, project=project, global_only=global_install, remote_only=True)
         return
 
-    if agent and agent not in ("*", "all"):
-        if (
-            "/" in agent
-            or "\\" in agent
-            or ".." in agent
-            or not re.match(r"^[a-zA-Z0-9_.-]+$", agent)
-        ):
-            print_error(f"Invalid agent name '{agent}': must be an alphanumeric identifier.")
-            sys.exit(1)
+    check_agent_name(agent)
 
     # Smart Headless Driver: Pre-resolve skills and agents when not explicitly provided
     resolved_skills = [skill] if skill else []
     resolved_agents = [agent] if agent else []
 
     if not skill and not all_skills and "@" not in package and sys.stdin.isatty() and not yes:
-        from skill_ctl.catalog import choose_repo_skills, fetch_repo_skills
+        from skill_ctl.commands.catalog import choose_repo_skills, fetch_repo_skills
 
         try:
             repo_skills = fetch_repo_skills(package)
@@ -230,14 +228,6 @@ def add(
 
     if code != 0:
         sys.exit(code)
-
-
-from skill_ctl.scanner import (  # noqa: F401
-    AGENT_NAME_EXPANSIONS,
-    _display_path,
-    _format_agents_summary,
-    scan_installed_skills,
-)
 
 
 def list_skills(
@@ -355,15 +345,7 @@ def remove(
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Skip confirmation prompt.")] = False,
 ) -> None:
     """Remove an installed skill. Omit the name to pick interactively."""
-    if agent and agent not in ("*", "all"):
-        if (
-            "/" in agent
-            or "\\" in agent
-            or ".." in agent
-            or not re.match(r"^[a-zA-Z0-9_.-]+$", agent)
-        ):
-            print_error(f"Invalid agent name '{agent}': must be an alphanumeric identifier.")
-            sys.exit(1)
+    check_agent_name(agent)
     config = load_config()
     if preset and skill is None:
         p = preset_path(preset)
@@ -792,8 +774,8 @@ def info(
     import json
     import os
 
-    from skill_ctl.catalog import format_relative_time
-    from skill_ctl.picker import parse_skill_meta
+    from skill_ctl.commands.catalog import format_relative_time
+    from skill_ctl.ui.picker import parse_skill_meta
 
     presets_found: list[dict] = []
     if preset:

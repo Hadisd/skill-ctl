@@ -25,55 +25,33 @@ LIST_LIMIT = 25
 # a preset of a few hundred skills would otherwise be the whole screen.
 TABLE_LIMIT = 8
 
-from skill_ctl.archive import copy_skill_tree, replace_directory_atomically
-from skill_ctl.backup import maybe_auto_push
-
-# Keep these imports available for callers of the former preset workflow module.
-from skill_ctl.commands.preset_apply import (  # noqa: F401
-    apply,
-    exit_on_apply_failure,
-    link_skills,
-    preview_apply,
-    resync_project,
-    unapply,
-    unapply_one,
-)
+from skill_ctl.commands.agent_targets import global_agent_dirs
+from skill_ctl.commands.backup import maybe_auto_push
+from skill_ctl.commands.diff import diff_presets
+from skill_ctl.commands.preset_apply import exit_on_apply_failure
 from skill_ctl.commands.preset_paths import preset_path as resolve_preset_path
-from skill_ctl.config import (
-    get_agent_dir_map,
+from skill_ctl.commands.preset_remote import import_github_presets, preset_export, preset_import
+from skill_ctl.core.archive import copy_skill_tree, replace_directory_atomically
+from skill_ctl.core.config import (
     invalidate_config_cache,
     load_config,
     project_skill_dirs,
 )
-from skill_ctl.constants import (
+from skill_ctl.core.constants import (
     CONFIG_FILE,
     PRESETS_DIR,
     PREVIEW_TOGGLE_BIND,
     preview_window_options,
 )
-from skill_ctl.linker import (
+from skill_ctl.core.linker import (
     apply_skills,
     prune_empty_dirs,
     rename_preset_directory,
 )
-from skill_ctl.linker import (
+from skill_ctl.core.linker import (
     prune_lockfile as prune_lockfile,
 )
-from skill_ctl.picker import (
-    DEFAULT_HEADER,
-    get_global_skills,
-    pick,
-    preview_markdown_command,
-    rows_for,
-    wants_picker,
-)
-from skill_ctl.prompts import (
-    pick_from_labels,
-    prompt_new_preset_name,
-    prompt_preset,
-    prompt_skills,
-)
-from skill_ctl.registry import (
+from skill_ctl.core.registry import (
     load_applied,
     projects_using,
     read_project_file,
@@ -81,10 +59,25 @@ from skill_ctl.registry import (
     save_applied,
     write_project_file,
 )
-from skill_ctl.runner import run_npx_skills
-from skill_ctl.skillscan import get_preset_skills
-from skill_ctl.theme import fzf_color_arg, picker_ansi
+from skill_ctl.core.runner import run_npx_skills
+from skill_ctl.core.skillscan import get_preset_skills
 from skill_ctl.ui import console, print_error, print_header, print_success, print_warn
+from skill_ctl.ui.formatting import preset_overview
+from skill_ctl.ui.picker import (
+    DEFAULT_HEADER,
+    get_global_skills,
+    pick,
+    preview_markdown_command,
+    rows_for,
+    wants_picker,
+)
+from skill_ctl.ui.prompts import (
+    pick_from_labels,
+    prompt_new_preset_name,
+    prompt_preset,
+    prompt_skills,
+)
+from skill_ctl.ui.theme import fzf_color_arg, picker_ansi
 
 
 def preset_path(preset_name: str) -> Path:
@@ -161,28 +154,7 @@ def preset_history(name: str) -> None:
 def preset_preview(preset_dir: Path, projects: list[str]) -> str:
     """Build the fzf Markdown preview for a preset, including its recorded origin."""
     skills = sorted(get_preset_skills(preset_dir))
-    md = [
-        f"# {preset_dir.name}",
-        "",
-        f"**Location:** `{preset_dir}`",
-        "",
-    ]
-    if projects:
-        md.append(f"### Applied Projects ({len(projects)})")
-        for project in projects:
-            md.append(f"- `{project}`")
-        md.append("")
-    else:
-        md.append("### Applied Projects\n*(none)*\n")
-
-    if skills:
-        md.append(f"### Skills ({len(skills)})")
-        for skill in skills:
-            md.append(f"- **{skill}**")
-        md.append("")
-    else:
-        md.append("### Skills\n*(none)*\n")
-
+    md = preset_overview(preset_dir.name, preset_dir, projects, skills)
     events = _history_events(preset_dir)
     if events:
         md.append("### History:")
@@ -194,9 +166,6 @@ def preset_preview(preset_dir: Path, projects: list[str]) -> str:
         md.append("")
 
     return "\n".join(md).strip() + "\n"
-
-
-from skill_ctl.preset_remote import preset_export  # noqa: F401
 
 
 def _preset_destination(name: str, replace: bool) -> Path:
@@ -300,15 +269,6 @@ def combine_presets(
         print_warn(f"Kept the first selected version of {len(duplicates)} duplicate skill(s).")
     maybe_auto_push(f"combine presets into {destination_name}")
     offer_add_after_create(destination_name, destination, load_config())
-
-
-from skill_ctl.preset_remote import (  # noqa: F401
-    github_repo_url,
-    import_github_presets,
-    pick_remote_presets,
-    preset_import,
-    remote_preset_preview,
-)
 
 
 def copy_skills_from_path(source_path: str, destination: Path) -> int:
@@ -629,7 +589,7 @@ def edit_preset(
             if add_installed_to_preset(name, preset_dir, config, warn_empty=True):
                 maybe_auto_push(f"edit preset {name}: add skills")
         elif choice == "2":
-            from skill_ctl.search import search
+            from skill_ctl.commands.search import search
 
             search(preset=name, remote_only=True)
         elif choice == "3":
@@ -797,21 +757,7 @@ def add_installed_to_global(
 
     skills = {name: Path(row["path"]) for name, row in seen.items()}
 
-    agent_map = get_agent_dir_map(config)
-    if agent in ("*", "all"):
-        dest_rel_dirs = list(dict.fromkeys(agent_map.values()))
-    elif agent:
-        dest_rel_dirs = [agent_map.get(agent, f".{agent}/skills")]
-    elif config.get("default_agents"):
-        dest_rel_dirs = list(
-            dict.fromkeys(agent_map.get(a, f".{a}/skills") for a in config["default_agents"])
-        )
-    else:
-        from skill_ctl.runner import get_detected_global_agents
-
-        dest_rel_dirs = list(
-            dict.fromkeys(agent_map.get(a, f".{a}/skills") for a in get_detected_global_agents())
-        )
+    dest_rel_dirs = global_agent_dirs(agent, config)
 
     if not yes and sys.stdin.isatty():
         skill_count = len(skills)
@@ -884,7 +830,7 @@ def offer_add_after_create(name: str, preset_dir: Path, config: dict) -> None:
     if choice == "1":
         add_installed_to_preset(name, preset_dir, config, warn_empty=False)
     elif choice == "2":
-        from skill_ctl.search import search
+        from skill_ctl.commands.search import search
 
         search(preset=name, remote_only=True)
 
@@ -1141,7 +1087,7 @@ def presets(
                 else:
                     combine_presets(prompt_new_preset_name(), picked)
             else:
-                from skill_ctl.search import search
+                from skill_ctl.commands.search import search
 
                 search(preset=",".join(picked))
             return
@@ -1311,7 +1257,3 @@ def presets(
             print_warn(f"Recreated '{name}' empty (it is the default preset).")
 
         maybe_auto_push(f"delete preset {name}")
-
-
-from skill_ctl.diff import diff_cmd, diff_directories, diff_presets  # noqa: F401
-from skill_ctl.status import status  # noqa: F401

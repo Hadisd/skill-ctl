@@ -4,8 +4,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-import skill_ctl.self_update as self_update
-from skill_ctl.self_update import SelfUpdateError, parse_release, parse_version
+
+import skill_ctl.commands.self_update as self_update
+from skill_ctl.commands.self_update import SelfUpdateError, parse_release, parse_version
 
 TRUSTED_WHEEL = (
     "https://github.com/Hadisd/skill-ctl/releases/download/v0.1.1/skill_ctl-0.1.1-py3-none-any.whl"

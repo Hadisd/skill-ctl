@@ -170,7 +170,7 @@ def test_pull_preview_does_not_initialize_local_store(sandbox, remote_backup):
 
 
 def test_windows_cleanup_preserves_unrelated_executables(tmp_path, monkeypatch):
-    import skill_ctl.self_update as updater
+    import skill_ctl.commands.self_update as updater
 
     prefix = tmp_path / "prefix"
     launcher = tmp_path / "launcher"
@@ -290,7 +290,7 @@ def test_rename_keeps_internal_absolute_skill_links_working(sandbox):
 
 
 def test_rename_rolls_back_when_link_replacement_fails(sandbox, monkeypatch):
-    from skill_ctl.linker import rename_preset_directory
+    from skill_ctl.core.linker import rename_preset_directory
 
     home, project, source, run = sandbox
     targets = [".agents/skills", ".claude/skills"]
@@ -322,7 +322,7 @@ def test_rename_rolls_back_when_link_replacement_fails(sandbox, monkeypatch):
 
 
 def test_get_github_token_from_env_or_gh(monkeypatch):
-    from skill_ctl import catalog
+    from skill_ctl.commands import catalog
 
     monkeypatch.setattr(catalog, "_GH_TOKEN_CACHE", None)
     monkeypatch.setenv("GITHUB_TOKEN", "token_env_123")
@@ -344,7 +344,7 @@ def test_get_github_token_from_env_or_gh(monkeypatch):
 
 
 def test_update_all_concurrency(sandbox, monkeypatch):
-    from skill_ctl import skills as skills_mod
+    from skill_ctl.commands import skills as skills_mod
 
     home, project, source, run = sandbox
     preset1 = home / ".skill-ctl" / "presets" / "p1"
@@ -373,7 +373,7 @@ def test_update_all_concurrency(sandbox, monkeypatch):
 
 
 def test_remove_skills_from_preset_rejects_wildcard(tmp_path):
-    from skill_ctl.presets import remove_skills_from_preset
+    from skill_ctl.commands.presets import remove_skills_from_preset
 
     preset_dir = tmp_path / "preset"
     preset_dir.mkdir()
@@ -400,8 +400,8 @@ def test_agent_traversal_rejected(sandbox):
 
 
 def test_repo_url_rejects_leading_dash():
-    from skill_ctl.backup import repo_url
-    from skill_ctl.presets import github_repo_url
+    from skill_ctl.commands.backup import repo_url
+    from skill_ctl.commands.preset_remote import github_repo_url
 
     with pytest.raises(SystemExit):
         github_repo_url("--upload-pack=evil")
@@ -410,7 +410,7 @@ def test_repo_url_rejects_leading_dash():
 
 
 def test_sanitize_url_masks_tokens():
-    from skill_ctl.backup import sanitize_url
+    from skill_ctl.commands.backup import sanitize_url
 
     assert sanitize_url("https://github.com/org/repo.git") == "https://github.com/org/repo.git"
     assert (
@@ -424,7 +424,7 @@ def test_sanitize_url_masks_tokens():
 
 
 def test_catalog_scheme_and_repo_sanitization():
-    from skill_ctl.catalog import get_json, parse_github_repo
+    from skill_ctl.commands.catalog import get_json, parse_github_repo
 
     with pytest.raises(ValueError, match="Unsupported URL scheme"):
         get_json("file:///etc/passwd")
@@ -436,7 +436,7 @@ def test_catalog_scheme_and_repo_sanitization():
 
 
 def test_config_edit_prefers_visual_over_editor(monkeypatch, tmp_path):
-    from skill_ctl import config_commands
+    from skill_ctl.commands import config_commands
 
     path = tmp_path / "config.yaml"
     calls = []
@@ -451,7 +451,7 @@ def test_config_edit_prefers_visual_over_editor(monkeypatch, tmp_path):
 
 
 def test_config_edit_windows_fallback_to_notepad(monkeypatch, tmp_path):
-    from skill_ctl import config_commands
+    from skill_ctl.commands import config_commands
 
     path = tmp_path / "config.yaml"
     calls = []
@@ -473,7 +473,7 @@ def test_config_edit_windows_fallback_to_notepad(monkeypatch, tmp_path):
 
 
 def test_config_edit_windows_preserves_backslashes(monkeypatch, tmp_path):
-    from skill_ctl import config_commands
+    from skill_ctl.commands import config_commands
 
     path = tmp_path / "config.yaml"
     calls = []
@@ -490,7 +490,7 @@ def test_config_edit_windows_preserves_backslashes(monkeypatch, tmp_path):
 
 
 def test_config_edit_file_not_found_handled(monkeypatch, tmp_path):
-    from skill_ctl import config_commands
+    from skill_ctl.commands import config_commands
 
     path = tmp_path / "config.yaml"
     monkeypatch.setenv("EDITOR", "nonexistent_editor_binary")
@@ -510,7 +510,7 @@ def test_config_edit_file_not_found_handled(monkeypatch, tmp_path):
 def test_apply_skills_passes_target_is_directory(tmp_path, monkeypatch):
     from pathlib import Path
 
-    from skill_ctl.linker import apply_skills
+    from skill_ctl.core.linker import apply_skills
 
     project = tmp_path / "project"
     project.mkdir()
@@ -538,8 +538,8 @@ def test_apply_skills_passes_target_is_directory(tmp_path, monkeypatch):
 
 
 def test_preview_commands_unquoted_placeholders():
-    from skill_ctl.picker import preview_command, preview_markdown_command
-    from skill_ctl.prompts import _preview_markdown_command
+    from skill_ctl.ui.picker import preview_command, preview_markdown_command
+    from skill_ctl.ui.prompts import _preview_markdown_command
 
     p_cmd = preview_command()
     assert '"{5}' not in p_cmd
@@ -555,7 +555,7 @@ def test_preview_commands_unquoted_placeholders():
 
 
 def test_wants_picker_returns_false_when_fzf_missing(monkeypatch):
-    from skill_ctl import picker
+    from skill_ctl.ui import picker
 
     monkeypatch.setattr(picker.shutil, "which", lambda cmd: None)
 
@@ -568,7 +568,7 @@ def test_wants_picker_returns_false_when_fzf_missing(monkeypatch):
 def test_export_preset_skips_external_symlinks(tmp_path):
     import zipfile
 
-    from skill_ctl.archive import export_preset
+    from skill_ctl.core.archive import export_preset
 
     preset_dir = tmp_path / "preset"
     preset_dir.mkdir()
@@ -610,7 +610,7 @@ def _make_symlinked_preset(root):
 
 
 def test_copy_preset_drops_symlinks_instead_of_following(tmp_path):
-    from skill_ctl.archive import copy_preset, preset_changes, preset_files
+    from skill_ctl.core.archive import copy_preset, preset_changes, preset_files
 
     preset, _ = _make_symlinked_preset(tmp_path)
     assert preset_files(preset) == {Path("skills/foo/SKILL.md")}
@@ -628,7 +628,7 @@ def test_copy_preset_drops_symlinks_instead_of_following(tmp_path):
 
 
 def test_github_import_does_not_copy_symlink_targets(tmp_path, monkeypatch):
-    from skill_ctl import preset_remote
+    from skill_ctl.commands import preset_remote
 
     if shutil.which("git") is None:
         pytest.skip("git not available")
@@ -657,7 +657,8 @@ def test_github_import_does_not_copy_symlink_targets(tmp_path, monkeypatch):
 @pytest.fixture
 def npx_env(monkeypatch):
     """Run run_npx_skills against a fake npx and report the environment it was given."""
-    from skill_ctl import catalog, runner
+    from skill_ctl.commands import catalog
+    from skill_ctl.core import runner
 
     seen = {}
 
@@ -774,7 +775,7 @@ def _zip_with(path, members):
     "entry", ["preset/../evil", "/etc/evil", "preset/C:/evil", "preset/C:\\evil", "other/x"]
 )
 def test_safe_extract_preset_rejects_unsafe_entries(tmp_path, entry):
-    from skill_ctl.archive import safe_extract_preset
+    from skill_ctl.core.archive import safe_extract_preset
 
     archive = tmp_path / "a.zip"
     _zip_with(archive, {entry: "x"})
@@ -792,7 +793,7 @@ def test_safe_extract_preset_rejects_unsafe_entries(tmp_path, entry):
 
 
 def test_safe_extract_preset_enforces_limits(tmp_path, monkeypatch):
-    from skill_ctl import archive as archive_mod
+    from skill_ctl.core import archive as archive_mod
 
     archive = tmp_path / "a.zip"
     _zip_with(archive, {"preset/a": "1", "preset/b": "2"})
@@ -806,15 +807,12 @@ def test_safe_extract_preset_enforces_limits(tmp_path, monkeypatch):
         archive_mod.safe_extract_preset(archive, tmp_path / "o2")
 
 
-def test_cli_lazy_exports_complete():
+def test_every_subcommand_loads():
     from skill_ctl import cli
 
-    for cmd, (mod, func_name) in cli.SUBCOMMAND_LOADERS.items():
-        assert func_name in cli._LAZY_EXPORTS
-        assert getattr(cli, func_name) is not None
-        cmd_id = cmd.replace("-", "_")
-        assert cmd_id in cli._LAZY_EXPORTS
-        assert getattr(cli, cmd_id) is not None
+    commands = cli.get_all_commands()
+    assert commands.keys() == cli.SUBCOMMAND_LOADERS.keys()
+    assert all(callable(command) for command in commands.values())
 
 
 def test_info_command_with_json_and_not_found(sandbox):
@@ -923,7 +921,7 @@ def test_doctor_global_scope(sandbox):
 
 
 def test_theme_resolution_and_aliases(monkeypatch):
-    from skill_ctl.theme import build_theme, is_valid_theme, resolve_theme_name
+    from skill_ctl.ui.theme import build_theme, is_valid_theme, resolve_theme_name
 
     monkeypatch.delenv("NO_COLOR", raising=False)
     assert resolve_theme_name("catppuccin-mocha") == "catppuccin-mocha"
@@ -949,7 +947,7 @@ def test_smart_headless_multiple_skills_selection(tmp_path, monkeypatch):
     import sys
     from unittest.mock import patch
 
-    from skill_ctl import skills as skills_mod
+    from skill_ctl.commands import skills as skills_mod
 
     preset_dir = tmp_path / "presets" / "frontend"
     preset_dir.mkdir(parents=True)
@@ -966,10 +964,10 @@ def test_smart_headless_multiple_skills_selection(tmp_path, monkeypatch):
     monkeypatch.setattr(skills_mod, "run_npx_skills", fake_run_npx_skills)
 
     with patch(
-        "skill_ctl.catalog.fetch_repo_skills", return_value=["react-patterns", "web-design", "a11y"]
+        "skill_ctl.commands.catalog.fetch_repo_skills", return_value=["react-patterns", "web-design", "a11y"]
     ):
         with patch(
-            "skill_ctl.catalog.choose_repo_skills", return_value=["react-patterns", "web-design"]
+            "skill_ctl.commands.catalog.choose_repo_skills", return_value=["react-patterns", "web-design"]
         ):
             skills_mod.add(package="owner/repo", preset="frontend")
 
@@ -994,7 +992,7 @@ def test_smart_headless_single_skill_auto_selection(tmp_path, monkeypatch):
     import sys
     from unittest.mock import patch
 
-    from skill_ctl import skills as skills_mod
+    from skill_ctl.commands import skills as skills_mod
 
     preset_dir = tmp_path / "presets" / "default"
     preset_dir.mkdir(parents=True)
@@ -1010,7 +1008,7 @@ def test_smart_headless_single_skill_auto_selection(tmp_path, monkeypatch):
 
     monkeypatch.setattr(skills_mod, "run_npx_skills", fake_run_npx_skills)
 
-    with patch("skill_ctl.catalog.fetch_repo_skills", return_value=["only-one-skill"]):
+    with patch("skill_ctl.commands.catalog.fetch_repo_skills", return_value=["only-one-skill"]):
         skills_mod.add(package="owner/single-skill-repo", preset="default")
 
     assert len(npx_calls) == 1
@@ -1031,15 +1029,15 @@ def test_smart_headless_user_cancellation(tmp_path, monkeypatch):
     import sys
     from unittest.mock import patch
 
-    from skill_ctl import skills as skills_mod
+    from skill_ctl.commands import skills as skills_mod
 
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
 
     npx_calls = []
     monkeypatch.setattr(skills_mod, "run_npx_skills", lambda args, cwd: npx_calls.append(args))
 
-    with patch("skill_ctl.catalog.fetch_repo_skills", return_value=["skill1", "skill2"]):
-        with patch("skill_ctl.catalog.choose_repo_skills", return_value=[]):
+    with patch("skill_ctl.commands.catalog.fetch_repo_skills", return_value=["skill1", "skill2"]):
+        with patch("skill_ctl.commands.catalog.choose_repo_skills", return_value=[]):
             skills_mod.add(package="owner/repo", preset="frontend")
 
     assert len(npx_calls) == 0
@@ -1050,7 +1048,7 @@ def test_smart_headless_fallback_when_fetch_empty(tmp_path, monkeypatch):
     import sys
     from unittest.mock import patch
 
-    from skill_ctl import skills as skills_mod
+    from skill_ctl.commands import skills as skills_mod
 
     preset_dir = tmp_path / "presets" / "frontend"
     preset_dir.mkdir(parents=True)
@@ -1063,7 +1061,7 @@ def test_smart_headless_fallback_when_fetch_empty(tmp_path, monkeypatch):
         skills_mod, "run_npx_skills", lambda args, cwd: (npx_calls.append(args), 0)[1]
     )
 
-    with patch("skill_ctl.catalog.fetch_repo_skills", return_value=[]):
+    with patch("skill_ctl.commands.catalog.fetch_repo_skills", return_value=[]):
         skills_mod.add(package="unknown-package", preset="frontend")
 
     assert len(npx_calls) == 1
@@ -1075,7 +1073,7 @@ def test_search_remote_back_navigation_loops_to_reselect(monkeypatch, tmp_path):
     """Choosing 'b' (Back) at destination prompt resets cart and lets user re-pick."""
     import sys
 
-    from skill_ctl import search as search_mod
+    from skill_ctl.commands import search as search_mod
 
     npx_calls = []
     monkeypatch.setattr(
@@ -1104,9 +1102,9 @@ def test_search_remote_back_navigation_loops_to_reselect(monkeypatch, tmp_path):
             return ("back", False, False)
         return ("my-preset", False, False)
 
-    monkeypatch.setattr("skill_ctl.catalog.choose", fake_choose)
-    monkeypatch.setattr("skill_ctl.catalog.inspect", lambda skills: True)
-    monkeypatch.setattr("skill_ctl.prompts.prompt_destination", fake_prompt_dest)
+    monkeypatch.setattr("skill_ctl.commands.catalog.choose", fake_choose)
+    monkeypatch.setattr("skill_ctl.commands.catalog.inspect", lambda skills: True)
+    monkeypatch.setattr("skill_ctl.ui.prompts.prompt_destination", fake_prompt_dest)
 
     presets_dir = tmp_path / "presets"
     monkeypatch.setattr(search_mod, "PRESETS_DIR", presets_dir)
@@ -1127,7 +1125,7 @@ def test_search_remote_add_more_accumulates_in_cart(monkeypatch, tmp_path):
 
     from rich.prompt import Prompt
 
-    from skill_ctl import search as search_mod
+    from skill_ctl.commands import search as search_mod
 
     npx_calls = []
     monkeypatch.setattr(
@@ -1156,9 +1154,9 @@ def test_search_remote_add_more_accumulates_in_cart(monkeypatch, tmp_path):
             return ("add_more", False, False)
         return ("my-preset", False, False)
 
-    monkeypatch.setattr("skill_ctl.catalog.choose", fake_choose)
-    monkeypatch.setattr("skill_ctl.catalog.inspect", lambda skills: True)
-    monkeypatch.setattr("skill_ctl.prompts.prompt_destination", fake_prompt_dest)
+    monkeypatch.setattr("skill_ctl.commands.catalog.choose", fake_choose)
+    monkeypatch.setattr("skill_ctl.commands.catalog.inspect", lambda skills: True)
+    monkeypatch.setattr("skill_ctl.ui.prompts.prompt_destination", fake_prompt_dest)
     monkeypatch.setattr(Prompt, "ask", lambda *args, **kwargs: "second search")
 
     presets_dir = tmp_path / "presets"

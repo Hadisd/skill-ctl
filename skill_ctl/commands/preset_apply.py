@@ -1,7 +1,6 @@
 """Apply, refresh, and remove the skills installed from presets."""
 
 import os
-import re
 import shlex
 import shutil
 import sys
@@ -12,9 +11,15 @@ from typing import Annotated, Iterable, Optional
 import typer
 from rich.prompt import Confirm
 
+from skill_ctl.commands.agent_targets import (
+    check_agent_name,
+    chosen_agent_dirs,
+    global_agent_dirs,
+    is_single_agent,
+)
 from skill_ctl.commands.preset_paths import preset_path as resolve_preset_path
 from skill_ctl.core.archive import replace_directory_atomically
-from skill_ctl.core.config import get_agent_dir_map, load_config, project_skill_dirs
+from skill_ctl.core.config import load_config, project_skill_dirs
 from skill_ctl.core.constants import ALL_PRESETS, DEFAULT_TARGETS, PRESETS_DIR, SELECT_INTERACTIVELY
 from skill_ctl.core.linker import (
     apply_skills,
@@ -433,41 +438,13 @@ def apply(
         record_npx_result(target_project, target_preset, preset_dir, skills, before, config)
         sys.exit(code)
 
-    if agent and agent not in ("*", "all"):
-        if (
-            "/" in agent
-            or "\\" in agent
-            or ".." in agent
-            or not re.match(r"^[a-zA-Z0-9_.-]+$", agent)
-        ):
-            print_error(f"Invalid agent name '{agent}': must be an alphanumeric identifier.")
-            sys.exit(1)
-
-    agent_map = get_agent_dir_map(config)
+    check_agent_name(agent)
     if is_global or target_project == Path.home():
-        if agent in ("*", "all"):
-            dest_rel_dirs = list(dict.fromkeys(agent_map.values()))
-        elif agent:
-            dest_rel_dirs = [agent_map.get(agent, f".{agent}/skills")]
-        elif config.get("default_agents"):
-            dest_rel_dirs = list(
-                dict.fromkeys(agent_map.get(a, f".{a}/skills") for a in config["default_agents"])
-            )
-        else:
-            from skill_ctl.runner import get_detected_global_agents
-
-            dest_rel_dirs = list(
-                dict.fromkeys(
-                    agent_map.get(a, f".{a}/skills") for a in get_detected_global_agents()
-                )
-            )
+        dest_rel_dirs = global_agent_dirs(agent, config)
+    elif agent:
+        dest_rel_dirs = chosen_agent_dirs(agent, config)
     else:
-        if agent in ("*", "all"):
-            dest_rel_dirs = list(dict.fromkeys(agent_map.values()))
-        elif agent:
-            dest_rel_dirs = [agent_map.get(agent, f".{agent}/skills")]
-        else:
-            dest_rel_dirs = config.get("apply_targets", DEFAULT_TARGETS)
+        dest_rel_dirs = config.get("apply_targets", DEFAULT_TARGETS)
 
     owned = _replaceable_copies(target_project, recorded, target_preset, skills, dest_rel_dirs)
     edited = {} if force else _edited_copies(target_project, recorded, target_preset, skills)
@@ -1084,20 +1061,13 @@ def unapply_one(
             print_warn(f"No skills recorded in preset '{target_preset}'.")
         return
 
-    agent_map = get_agent_dir_map(config)
     remaining_dirs = list(
         dict.fromkeys(project_skill_dirs(target_project, config) + list(entry.get("targets", [])))
     )
-    if agent and agent not in ("*", "all"):
-        if (
-            "/" in agent
-            or "\\" in agent
-            or ".." in agent
-            or not re.match(r"^[a-zA-Z0-9_.-]+$", agent)
-        ):
-            print_error(f"Invalid agent name '{agent}': must be an alphanumeric identifier.")
-            sys.exit(1)
-        target_dirs = [agent_map.get(agent, f".{agent}/skills")]
+    check_agent_name(agent)
+    single_agent_detach = is_single_agent(agent)
+    if single_agent_detach:
+        target_dirs = chosen_agent_dirs(agent, config)
     else:
         # No agent, or '*'/'all' as accepted by `apply`: sweep every directory this
         # project actually has, plus any the record names that are already gone.
@@ -1117,7 +1087,6 @@ def unapply_one(
     entry_digests = recorded_digests(entry)
     promoted_copies: dict[str, str] = {}
     target_dir_set = set(target_dirs)
-    single_agent_detach = bool(agent and agent not in ("*", "all"))
 
     def _is_unmodified_recorded_copy(rel_dir: str, skill_name: str, target: Path) -> bool:
         rel_path = f"{rel_dir}/{skill_name}"

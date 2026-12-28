@@ -914,7 +914,7 @@ def test_combine_records_all_source_presets_in_history(env):
 
 
 def test_preset_browser_preview_shows_combine_origin(env):
-    from skill_ctl.presets import preset_preview
+    from skill_ctl.commands.presets import preset_preview
 
     assert skctl(env, "presets", "combine", "dev", "mypreset", "otherp").returncode == 0
 
@@ -991,7 +991,7 @@ def test_create_on_an_existing_preset_does_not_ask_again(env):
 
 def test_add_picker_excludes_a_skill_already_in_the_target(env, monkeypatch):
     sys.path.insert(0, str(REPO_ROOT))
-    from skill_ctl import presets as presets_mod
+    from skill_ctl.commands import presets as presets_mod
     from skill_ctl.ui import prompts
 
     monkeypatch.setattr(presets_mod, "PRESETS_DIR", env["presets"])
@@ -1020,7 +1020,7 @@ def test_add_picker_excludes_a_skill_already_in_the_target(env, monkeypatch):
 
 def test_add_without_package_searches_remote(env, monkeypatch):
     sys.path.insert(0, str(REPO_ROOT))
-    from skill_ctl import skills as skills_mod
+    from skill_ctl.commands import skills as skills_mod
 
     monkeypatch.setattr(skills_mod.sys.stdin, "isatty", lambda: True)
     seen = {}
@@ -1028,7 +1028,7 @@ def test_add_without_package_searches_remote(env, monkeypatch):
     def fake_search(**kwargs):
         seen["search"] = kwargs
 
-    monkeypatch.setattr("skill_ctl.search.search", fake_search)
+    monkeypatch.setattr("skill_ctl.commands.search.search", fake_search)
 
     skills_mod.add(package=None, preset="mypreset")
 
@@ -1038,8 +1038,8 @@ def test_add_without_package_searches_remote(env, monkeypatch):
 
 def test_remove_without_skill_uses_preset_picker(env, monkeypatch):
     sys.path.insert(0, str(REPO_ROOT))
-    from skill_ctl import presets as presets_mod
-    from skill_ctl import skills as skills_mod
+    from skill_ctl.commands import presets as presets_mod
+    from skill_ctl.commands import skills as skills_mod
 
     monkeypatch.setattr(presets_mod, "PRESETS_DIR", env["presets"])
     monkeypatch.setattr(skills_mod.sys.stdin, "isatty", lambda: True)
@@ -1064,7 +1064,7 @@ def test_remove_without_skill_uses_preset_picker(env, monkeypatch):
 
 def test_create_can_copy_an_untracked_global_skill(env, monkeypatch, capsys):
     sys.path.insert(0, str(REPO_ROOT))
-    from skill_ctl import presets as presets_mod
+    from skill_ctl.commands import presets as presets_mod
 
     global_skill = make_skill(env["home"] / ".agents" / "skills", "global-only")
     monkeypatch.setenv("HOME", str(env["home"]))
@@ -1095,7 +1095,7 @@ def test_create_can_copy_an_untracked_global_skill(env, monkeypatch, capsys):
 
 def test_create_reinstalls_a_tracked_global_skill(env, monkeypatch):
     sys.path.insert(0, str(REPO_ROOT))
-    from skill_ctl import presets as presets_mod
+    from skill_ctl.commands import presets as presets_mod
 
     global_skill = make_skill(env["home"] / ".agents" / "skills", "tracked")
     monkeypatch.setenv("HOME", str(env["home"]))
@@ -1200,7 +1200,7 @@ def test_unapply_drops_stale_lockfile_entries(env):
 
 def test_prune_lockfile_only_touches_what_it_removed(tmp_path):
     sys.path.insert(0, str(REPO_ROOT))
-    from skill_ctl.presets import prune_lockfile
+    from skill_ctl.commands.presets import prune_lockfile
 
     lock = tmp_path / "skills-lock.json"
 
@@ -1230,7 +1230,7 @@ def test_invalid_default_preset_falls_back(tmp_path):
         [
             sys.executable,
             "-c",
-            "from skill_ctl.config import load_config; print(load_config()['default_preset'])",
+            "from skill_ctl.core.config import load_config; print(load_config()['default_preset'])",
         ],
         env=dict(os.environ, HOME=str(home), USERPROFILE=str(home), PYTHONPATH=str(REPO_ROOT)),
         capture_output=True,
@@ -1303,7 +1303,7 @@ def test_npx_args_target_skills_dir_and_repeat_skill_flags(env, monkeypatch):
 
 def npx_stub(env, presets_mod, monkeypatch, installs, kind="copy"):
     """Stand in for `npx skills add`, which picks its own skills and directories."""
-    from skill_ctl import registry
+    from skill_ctl.core import registry
 
     def fake_npx(args, cwd=None):
         for rel_dir, name in installs:
@@ -1431,7 +1431,7 @@ def test_apply_falls_back_to_copy_when_symlinks_fail(env, monkeypatch):
     def no_symlinks(self, target, target_is_directory=False):
         raise OSError(1314, "A required privilege is not held by the client")
 
-    from skill_ctl import registry
+    from skill_ctl.core import registry
 
     monkeypatch.setattr(Path, "symlink_to", no_symlinks)
     monkeypatch.setattr(presets_mod, "PRESETS_DIR", env["presets"])
@@ -1481,10 +1481,10 @@ def test_update_accepts_a_preset_with_a_lockfile(env, monkeypatch):
     )
     calls = []
     sys.path.insert(0, str(REPO_ROOT))
-    from skill_ctl import skills as skills_mod
+    from skill_ctl.commands import skills as skills_mod
 
     monkeypatch.setattr(skills_mod, "PRESETS_DIR", env["presets"])
-    from skill_ctl import presets as presets_mod
+    from skill_ctl.commands import presets as presets_mod
 
     monkeypatch.setattr(presets_mod, "PRESETS_DIR", env["presets"])
     monkeypatch.setattr(
@@ -1510,7 +1510,7 @@ def test_update_all_updates_locked_presets_and_skips_legacy_ones(env, monkeypatc
     (env["presets"] / "legacy").mkdir()
     calls = []
     sys.path.insert(0, str(REPO_ROOT))
-    from skill_ctl import skills as skills_mod
+    from skill_ctl.commands import skills as skills_mod
 
     monkeypatch.setattr(skills_mod, "PRESETS_DIR", env["presets"])
     monkeypatch.setattr(
@@ -1539,7 +1539,7 @@ def test_update_parse_deleted_upstream_skills():
 
 
 def test_update_prune_deletes_local_skills_and_updates_lock(env, monkeypatch):
-    from skill_ctl import skills as skills_mod
+    from skill_ctl.commands import skills as skills_mod
 
     preset_dir = env["presets"] / "mypreset"
     # Create the skill files
@@ -1561,7 +1561,7 @@ def test_update_prune_deletes_local_skills_and_updates_lock(env, monkeypatch):
         "Skipping deletion in non-interactive mode.\n"
     )
     monkeypatch.setattr(skills_mod, "PRESETS_DIR", env["presets"])
-    from skill_ctl import presets as presets_mod
+    from skill_ctl.commands import presets as presets_mod
 
     monkeypatch.setattr(presets_mod, "PRESETS_DIR", env["presets"])
     monkeypatch.setattr(skills_mod, "run_npx_skills", lambda args, cwd, **kw: (0, fake_output))
@@ -1577,7 +1577,7 @@ def test_update_prune_deletes_local_skills_and_updates_lock(env, monkeypatch):
 
 
 def test_update_keep_deleted_preserves_files_and_decouples_from_lock(env, monkeypatch):
-    from skill_ctl import skills as skills_mod
+    from skill_ctl.commands import skills as skills_mod
 
     preset_dir = env["presets"] / "mypreset"
     # Create the skill files
@@ -1599,7 +1599,7 @@ def test_update_keep_deleted_preserves_files_and_decouples_from_lock(env, monkey
         "Skipping deletion in non-interactive mode.\n"
     )
     monkeypatch.setattr(skills_mod, "PRESETS_DIR", env["presets"])
-    from skill_ctl import presets as presets_mod
+    from skill_ctl.commands import presets as presets_mod
 
     monkeypatch.setattr(presets_mod, "PRESETS_DIR", env["presets"])
     monkeypatch.setattr(skills_mod, "run_npx_skills", lambda args, cwd, **kw: (0, fake_output))
@@ -1615,15 +1615,15 @@ def test_update_keep_deleted_preserves_files_and_decouples_from_lock(env, monkey
 
 
 def test_update_prune_and_keep_deleted_mutually_exclusive():
-    from skill_ctl import skills as skills_mod
+    from skill_ctl.commands import skills as skills_mod
 
     with pytest.raises(SystemExit):
         skills_mod.update(prune=True, keep_deleted=True)
 
 
 def test_add_installed_to_global(env, monkeypatch):
-    from skill_ctl import presets as presets_mod
-    from skill_ctl import registry
+    from skill_ctl.commands import presets as presets_mod
+    from skill_ctl.core import registry
 
     applied_file = env["home"] / ".skill-ctl" / "applied.json"
     monkeypatch.setattr(presets_mod, "PRESETS_DIR", env["presets"])
@@ -1645,8 +1645,8 @@ def test_add_installed_to_global(env, monkeypatch):
 
 
 def test_add_installed_to_global_copy(env, monkeypatch):
-    from skill_ctl import presets as presets_mod
-    from skill_ctl import registry
+    from skill_ctl.commands import presets as presets_mod
+    from skill_ctl.core import registry
 
     applied_file = env["home"] / ".skill-ctl" / "applied.json"
     monkeypatch.setattr(presets_mod, "PRESETS_DIR", env["presets"])
@@ -1669,7 +1669,7 @@ def test_add_installed_to_global_copy(env, monkeypatch):
 
 
 def test_add_without_package_to_project_searches_remote(env, monkeypatch):
-    from skill_ctl import skills as skills_mod
+    from skill_ctl.commands import skills as skills_mod
 
     monkeypatch.setattr(skills_mod.sys.stdin, "isatty", lambda: True)
     seen = {}
@@ -1677,14 +1677,14 @@ def test_add_without_package_to_project_searches_remote(env, monkeypatch):
     def fake_search(**kwargs):
         seen["search"] = kwargs
 
-    monkeypatch.setattr("skill_ctl.search.search", fake_search)
+    monkeypatch.setattr("skill_ctl.commands.search.search", fake_search)
     skills_mod.add(package=None, project=str(env["proj"]))
     assert seen["search"]["project"] == str(env["proj"])
     assert seen["search"]["remote_only"] is True
 
 
 def test_add_without_package_to_global_searches_remote(env, monkeypatch):
-    from skill_ctl import skills as skills_mod
+    from skill_ctl.commands import skills as skills_mod
 
     monkeypatch.setattr(skills_mod.sys.stdin, "isatty", lambda: True)
     seen = {}
@@ -1692,14 +1692,14 @@ def test_add_without_package_to_global_searches_remote(env, monkeypatch):
     def fake_search(**kwargs):
         seen["search"] = kwargs
 
-    monkeypatch.setattr("skill_ctl.search.search", fake_search)
+    monkeypatch.setattr("skill_ctl.commands.search.search", fake_search)
     skills_mod.add(package=None, global_install=True)
     assert seen["search"]["global_only"] is True
     assert seen["search"]["remote_only"] is True
 
 
 def test_add_interactive_destination_prompt_project(env, monkeypatch):
-    from skill_ctl import skills as skills_mod
+    from skill_ctl.commands import skills as skills_mod
 
     monkeypatch.setattr(skills_mod.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(
@@ -1719,14 +1719,14 @@ def test_add_interactive_destination_prompt_project(env, monkeypatch):
     def fake_search(**kwargs):
         seen["search"] = kwargs
 
-    monkeypatch.setattr("skill_ctl.search.search", fake_search)
+    monkeypatch.setattr("skill_ctl.commands.search.search", fake_search)
     skills_mod.add(package=None)
     assert seen["search"]["project"] == "."
     assert seen["search"]["remote_only"] is True
 
 
 def test_add_interactive_destination_prompt_global(env, monkeypatch):
-    from skill_ctl import skills as skills_mod
+    from skill_ctl.commands import skills as skills_mod
 
     monkeypatch.setattr(skills_mod.sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(
@@ -1746,7 +1746,7 @@ def test_add_interactive_destination_prompt_global(env, monkeypatch):
     def fake_search(**kwargs):
         seen["search"] = kwargs
 
-    monkeypatch.setattr("skill_ctl.search.search", fake_search)
+    monkeypatch.setattr("skill_ctl.commands.search.search", fake_search)
     skills_mod.add(package=None)
     assert seen["search"]["global_only"] is True
     assert seen["search"]["remote_only"] is True
@@ -1789,7 +1789,7 @@ def test_presets_edit_add_flag(env):
 
 
 def test_presets_edit_interactive_menu_done(env, monkeypatch):
-    from skill_ctl import presets as presets_mod
+    from skill_ctl.commands import presets as presets_mod
 
     monkeypatch.setattr(presets_mod, "PRESETS_DIR", env["presets"])
     monkeypatch.setattr(presets_mod.sys.stdin, "isatty", lambda: True)
@@ -1916,7 +1916,7 @@ def test_unapply_interactive_destination_prompt_global(env, monkeypatch):
 
 
 def test_presets_browse_enter_opens_search(env, monkeypatch):
-    from skill_ctl import presets as presets_mod
+    from skill_ctl.commands import presets as presets_mod
 
     monkeypatch.setattr(presets_mod, "PRESETS_DIR", env["presets"])
     monkeypatch.setattr(presets_mod, "browse_presets", lambda dirs: (None, ["mypreset"]))
@@ -1926,16 +1926,16 @@ def test_presets_browse_enter_opens_search(env, monkeypatch):
     def fake_search(**kwargs):
         search_called.update(kwargs)
 
-    import skill_ctl.search
+    import skill_ctl.commands.search
 
-    monkeypatch.setattr(skill_ctl.search, "search", fake_search)
+    monkeypatch.setattr(skill_ctl.commands.search, "search", fake_search)
 
     presets_mod.presets(action="browse")
     assert search_called.get("preset") == "mypreset"
 
 
 def test_presets_browse_enter_multiple_opens_search(env, monkeypatch):
-    from skill_ctl import presets as presets_mod
+    from skill_ctl.commands import presets as presets_mod
 
     monkeypatch.setattr(presets_mod, "PRESETS_DIR", env["presets"])
     monkeypatch.setattr(presets_mod, "browse_presets", lambda dirs: (None, ["mypreset", "otherp"]))
@@ -1945,16 +1945,16 @@ def test_presets_browse_enter_multiple_opens_search(env, monkeypatch):
     def fake_search(**kwargs):
         search_called.update(kwargs)
 
-    import skill_ctl.search
+    import skill_ctl.commands.search
 
-    monkeypatch.setattr(skill_ctl.search, "search", fake_search)
+    monkeypatch.setattr(skill_ctl.commands.search, "search", fake_search)
 
     presets_mod.presets(action="browse")
     assert search_called.get("preset") == "mypreset,otherp"
 
 
 def test_update_all_concurrency(env, monkeypatch):
-    from skill_ctl import skills as skills_mod
+    from skill_ctl.commands import skills as skills_mod
 
     monkeypatch.setattr(skills_mod, "PRESETS_DIR", env["presets"])
 

@@ -68,7 +68,7 @@ def no_traceback(result):
     ],
 )
 def test_load_config_survives_wrong_types(tmp_path, monkeypatch, yaml_text):
-    from skill_ctl import config
+    from skill_ctl.core import config
 
     path = tmp_path / "config.yaml"
     path.write_text(yaml_text, encoding="utf-8")
@@ -142,7 +142,7 @@ def test_console_print_never_dies_on_bad_markup():
 
 @pytest.mark.parametrize("content", ["", "{", "[]", "null", '"s"', '{"skills": []}', "\xff"])
 def test_prune_lockfile_tolerates_corrupt_lock(tmp_path, content):
-    from skill_ctl.linker import prune_lockfile
+    from skill_ctl.core.linker import prune_lockfile
 
     (tmp_path / "skills-lock.json").write_text(content, encoding="utf-8", errors="replace")
     assert prune_lockfile(tmp_path, {"x"}) == 0
@@ -235,7 +235,7 @@ def test_overlong_preset_name_is_rejected_cleanly(cli, args):
 
 
 def test_valid_preset_name():
-    from skill_ctl.config import valid_preset_name
+    from skill_ctl.core.config import valid_preset_name
 
     assert valid_preset_name("demo") and valid_preset_name("ünï") and valid_preset_name("a b")
     assert valid_preset_name("é" * 127)  # 254 bytes

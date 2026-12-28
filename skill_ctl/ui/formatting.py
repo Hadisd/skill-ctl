@@ -3,6 +3,7 @@
 import os
 import shlex
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Optional
 
 
@@ -75,3 +76,26 @@ def format_relative_time(value: object, short: bool = False) -> Optional[str]:
     if short:
         return rel
     return f"{rel} ({date_str})"
+
+
+def skills_section(skills: list[str]) -> list[str]:
+    """Markdown lines listing a preset's skills in a picker preview."""
+    if not skills:
+        return ["### Skills\n*(none)*\n"]
+    return [f"### Skills ({len(skills)})", *(f"- **{skill}**" for skill in skills), ""]
+
+
+def preset_overview(
+    name: str, preset_dir: Optional[Path], projects: list[str], skills: list[str]
+) -> list[str]:
+    """Markdown lines introducing a preset in a picker preview."""
+    lines = [f"# {name}", "", f"**Location:** `{preset_dir}`" if preset_dir else "", ""]
+    if projects:
+        lines += [
+            f"### Applied Projects ({len(projects)})",
+            *(f"- `{project}`" for project in projects),
+            "",
+        ]
+    else:
+        lines.append("### Applied Projects\n*(none)*\n")
+    return lines + skills_section(skills)

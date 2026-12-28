@@ -9,8 +9,9 @@ os.environ["COLUMNS"] = "200"
 @pytest.fixture(autouse=True)
 def _isolated_storage(tmp_path, monkeypatch):
     """Give every test its own config, registry, cache, and backup paths."""
-    from skill_ctl import catalog, config, picker, registry
-    from skill_ctl.core import backup_repo, global_skills
+    from skill_ctl.commands import catalog
+    from skill_ctl.core import backup_repo, config, global_skills, registry
+    from skill_ctl.ui import picker
 
     monkeypatch.setattr(config, "CONFIG_FILE", tmp_path / "config.yaml")
     config.invalidate_config_cache()

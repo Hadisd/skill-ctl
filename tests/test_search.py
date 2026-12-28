@@ -150,7 +150,7 @@ def test_search_includes_configured_global_folders(env):
 
 
 def test_format_global_location():
-    from skill_ctl.picker import format_global_location
+    from skill_ctl.ui.picker import format_global_location
 
     assert format_global_location("~/.agents/skills") == "G: agents"
     assert format_global_location("~/.claude/skills") == "G: claude"
@@ -249,8 +249,8 @@ def fake_fzf(tmp_path, picks, exit_code=0):
 def test_fzf_is_given_previewable_lines(env, monkeypatch):
     """The preview pane reads {5}, so every line's fifth field must be a real path."""
     sys.path.insert(0, str(REPO_ROOT))
-    from skill_ctl import picker as picker_mod
-    from skill_ctl import search as search_mod
+    from skill_ctl.commands import search as search_mod
+    from skill_ctl.ui import picker as picker_mod
 
     seen = {}
 
@@ -275,7 +275,7 @@ def test_fzf_is_given_previewable_lines(env, monkeypatch):
     monkeypatch.setattr(search_mod.sys.stdin, "isatty", lambda: True)
     search_mod.search(project=str(env["proj"]))
 
-    from skill_ctl.theme import picker_ansi
+    from skill_ctl.ui.theme import picker_ansi
 
     colors = picker_ansi("default")
 
@@ -306,7 +306,7 @@ def test_fzf_is_given_previewable_lines(env, monkeypatch):
 )
 def test_preview_uses_the_best_installed_renderer(monkeypatch, installed, expected):
     sys.path.insert(0, str(REPO_ROOT))
-    from skill_ctl import picker as picker_mod
+    from skill_ctl.ui import picker as picker_mod
 
     monkeypatch.setattr(
         picker_mod.shutil,
@@ -327,7 +327,7 @@ def test_preview_uses_the_best_installed_renderer(monkeypatch, installed, expect
 
 def test_preview_uses_windows_shell_syntax(monkeypatch):
     sys.path.insert(0, str(REPO_ROOT))
-    from skill_ctl import picker as picker_mod
+    from skill_ctl.ui import picker as picker_mod
 
     monkeypatch.setattr(picker_mod, "os", SimpleNamespace(name="nt"))
     monkeypatch.setattr(picker_mod.shutil, "which", lambda name: None)
@@ -432,7 +432,7 @@ def test_long_descriptions_are_kept_out_of_json_truncation(env):
 def test_skill_meta_mtime_cache(tmp_path, monkeypatch):
     import time
 
-    from skill_ctl import picker as picker_mod
+    from skill_ctl.ui import picker as picker_mod
 
     cache_file = tmp_path / ".metadata_cache.json"
     monkeypatch.setattr(picker_mod, "METADATA_CACHE_FILE", cache_file)
@@ -460,7 +460,7 @@ def test_skill_meta_mtime_cache(tmp_path, monkeypatch):
 
 
 def test_parse_github_repo_helper():
-    from skill_ctl.catalog import parse_github_repo
+    from skill_ctl.commands.catalog import parse_github_repo
 
     assert (
         parse_github_repo("https://github.com/affaan-m/ECC/tree/main/skills/react-patterns")
@@ -476,7 +476,7 @@ def test_parse_github_repo_helper():
 
 
 def test_multi_remote_search_merges_and_deduplicates(monkeypatch):
-    from skill_ctl import catalog
+    from skill_ctl.commands import catalog
 
     def mock_get_json(url, timeout=10):
         if "skills.sh" in url:
@@ -538,7 +538,7 @@ def test_multi_remote_search_merges_and_deduplicates(monkeypatch):
 
 
 def test_remote_filter_skillsmp_only(monkeypatch):
-    from skill_ctl import catalog
+    from skill_ctl.commands import catalog
 
     calls = []
 
@@ -571,7 +571,7 @@ def test_remote_filter_skillsmp_only(monkeypatch):
 
 
 def test_remote_disabled_by_default_but_overridden_by_flag(monkeypatch):
-    from skill_ctl import catalog
+    from skill_ctl.commands import catalog
 
     calls = []
 
@@ -645,7 +645,7 @@ def test_cli_search_remote_preprocess():
 def test_format_relative_time():
     from datetime import datetime, timedelta, timezone
 
-    from skill_ctl.catalog import format_relative_time
+    from skill_ctl.commands.catalog import format_relative_time
 
     now = datetime.now(timezone.utc)
     one_hour_ago = (now - timedelta(hours=1)).isoformat()
@@ -670,7 +670,7 @@ def test_format_relative_time():
 
 
 def test_catalog_format_row_includes_updated():
-    from skill_ctl.catalog import format_row
+    from skill_ctl.commands.catalog import format_row
 
     skill = {
         "name": "test-skill",
@@ -689,7 +689,7 @@ def test_catalog_format_row_includes_updated():
 
 
 def test_details_fetches_and_formats_updated_time(monkeypatch):
-    from skill_ctl import catalog
+    from skill_ctl.commands import catalog
 
     def mock_get_json(url, timeout=10):
         if "api.github.com/repos/owner/repo" in url:
@@ -714,7 +714,7 @@ def test_details_fetches_and_formats_updated_time(monkeypatch):
 
 
 def test_skill_meta_extracts_frontmatter_date(tmp_path):
-    from skill_ctl.picker import parse_skill_meta, skill_meta
+    from skill_ctl.ui.picker import parse_skill_meta, skill_meta
 
     skill_dir = tmp_path / "dated-skill"
     skill_dir.mkdir()
@@ -755,27 +755,27 @@ def test_search_accepts_yaml_dates_with_quoted_descriptions(env, date_field):
 def test_search_remote_install_triggers_maybe_auto_push(monkeypatch, tmp_path):
     import sys
 
-    from skill_ctl import search as search_mod
+    from skill_ctl.commands import search as search_mod
 
     pushed = []
     monkeypatch.setattr(search_mod, "maybe_auto_push", lambda msg: pushed.append(msg))
     monkeypatch.setattr(search_mod, "run_npx_skills", lambda args, cwd: 0)
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(
-        "skill_ctl.catalog.choose",
+        "skill_ctl.commands.catalog.choose",
         lambda query="", owner=None, remotes=None: [
             {"source": "owner/repo1", "name": "skill-1"},
             {"source": "owner/repo2", "name": "skill-2"},
         ],
     )
-    monkeypatch.setattr("skill_ctl.catalog.inspect", lambda skills: True)
+    monkeypatch.setattr("skill_ctl.commands.catalog.inspect", lambda skills: True)
     search_mod.search(preset="my-preset", remote_only=True)
     assert len(pushed) == 1
     assert "add skill-1, skill-2 to my-preset" in pushed[0]
 
 
 def test_picker_fzf_actions(monkeypatch):
-    from skill_ctl import picker as picker_mod
+    from skill_ctl.ui import picker as picker_mod
 
     rows = [
         {
@@ -859,7 +859,7 @@ def test_picker_fzf_actions(monkeypatch):
 
 
 def test_catalog_fzf_actions(tmp_path, monkeypatch):
-    from skill_ctl import catalog as catalog_mod
+    from skill_ctl.commands import catalog as catalog_mod
 
     meta_file = tmp_path / "skill.json"
     meta_file.write_text(json.dumps({"name": "test-remote", "source": "owner/repo"}))
@@ -903,7 +903,7 @@ def test_catalog_fzf_actions(tmp_path, monkeypatch):
 
 
 def test_fetch_repo_skills_github_tree(monkeypatch):
-    from skill_ctl import catalog as catalog_mod
+    from skill_ctl.commands import catalog as catalog_mod
 
     def mock_get_json(url, timeout=3.0):
         if "trees" in url:
@@ -922,7 +922,7 @@ def test_fetch_repo_skills_github_tree(monkeypatch):
 
 
 def test_catalog_alt_a_prompts_and_picks_repo_skills(tmp_path, monkeypatch):
-    from skill_ctl import catalog as catalog_mod
+    from skill_ctl.commands import catalog as catalog_mod
 
     meta_file = tmp_path / "skill.json"
     meta_file.write_text(json.dumps({"name": "review", "source": "owner/repo"}))
@@ -950,7 +950,7 @@ def test_catalog_alt_a_prompts_and_picks_repo_skills(tmp_path, monkeypatch):
 
 
 def test_search_remote_alt_p_prompts_and_installs_preset(monkeypatch, tmp_path):
-    from skill_ctl import search as search_mod
+    from skill_ctl.commands import search as search_mod
 
     pushed = []
     npx_calls = []
@@ -960,14 +960,14 @@ def test_search_remote_alt_p_prompts_and_installs_preset(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(
-        "skill_ctl.catalog.choose",
+        "skill_ctl.commands.catalog.choose",
         lambda query="", owner=None, remotes=None: [
             {"source": "owner/repo", "name": "skill-1", "_action": "alt-p"},
         ],
     )
-    monkeypatch.setattr("skill_ctl.catalog.inspect", lambda skills: True)
+    monkeypatch.setattr("skill_ctl.commands.catalog.inspect", lambda skills: True)
     monkeypatch.setattr(
-        "skill_ctl.prompts.prompt_preset_or_new", lambda *args, **kwargs: "chosen-preset"
+        "skill_ctl.ui.prompts.prompt_preset_or_new", lambda *args, **kwargs: "chosen-preset"
     )
 
     presets_dir = tmp_path / "presets"
@@ -987,7 +987,7 @@ def test_search_remote_alt_p_prompts_and_installs_preset(monkeypatch, tmp_path):
 def test_search_remote_alt_g_installs_globally(monkeypatch):
     from rich.prompt import Confirm
 
-    from skill_ctl import search as search_mod
+    from skill_ctl.commands import search as search_mod
 
     npx_calls = []
     monkeypatch.setattr(
@@ -996,12 +996,12 @@ def test_search_remote_alt_g_installs_globally(monkeypatch):
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(Confirm, "ask", lambda *args, **kwargs: True)
     monkeypatch.setattr(
-        "skill_ctl.catalog.choose",
+        "skill_ctl.commands.catalog.choose",
         lambda query="", owner=None, remotes=None: [
             {"source": "owner/repo", "name": "skill-global", "_action": "alt-g"},
         ],
     )
-    monkeypatch.setattr("skill_ctl.catalog.inspect", lambda skills: True)
+    monkeypatch.setattr("skill_ctl.commands.catalog.inspect", lambda skills: True)
 
     search_mod.search(remote_only=True)
 
@@ -1014,7 +1014,7 @@ def test_search_remote_alt_g_installs_globally(monkeypatch):
 def test_search_remote_alt_g_cancelled(monkeypatch):
     from rich.prompt import Confirm
 
-    from skill_ctl import search as search_mod
+    from skill_ctl.commands import search as search_mod
 
     npx_calls = []
     monkeypatch.setattr(
@@ -1023,12 +1023,12 @@ def test_search_remote_alt_g_cancelled(monkeypatch):
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(Confirm, "ask", lambda *args, **kwargs: False)
     monkeypatch.setattr(
-        "skill_ctl.catalog.choose",
+        "skill_ctl.commands.catalog.choose",
         lambda query="", owner=None, remotes=None: [
             {"source": "owner/repo", "name": "skill-global", "_action": "alt-g"},
         ],
     )
-    monkeypatch.setattr("skill_ctl.catalog.inspect", lambda skills: True)
+    monkeypatch.setattr("skill_ctl.commands.catalog.inspect", lambda skills: True)
 
     search_mod.search(remote_only=True)
 
@@ -1037,9 +1037,10 @@ def test_search_remote_alt_g_cancelled(monkeypatch):
 
 def test_add_installed_to_global_confirmation_and_cancel(env, monkeypatch):
     from rich.prompt import Confirm
-    from skill_ctl.presets import add_installed_to_global
 
-    monkeypatch.setattr("skill_ctl.presets.PRESETS_DIR", env["presets"])
+    from skill_ctl.commands.presets import add_installed_to_global
+
+    monkeypatch.setattr("skill_ctl.commands.presets.PRESETS_DIR", env["presets"])
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
 
     # If user cancels:
@@ -1054,13 +1055,13 @@ def test_add_installed_to_global_confirmation_and_cancel(env, monkeypatch):
 
 
 def test_search_local_alt_p_installs_into_preset(env, monkeypatch):
-    from skill_ctl import search as search_mod
+    from skill_ctl.commands import search as search_mod
 
     pushed = []
     monkeypatch.setattr(search_mod, "maybe_auto_push", lambda msg: pushed.append(msg))
     monkeypatch.setattr(search_mod, "PRESETS_DIR", env["presets"])
-    monkeypatch.setattr("skill_ctl.presets.PRESETS_DIR", env["presets"])
-    monkeypatch.setattr("skill_ctl.constants.PRESETS_DIR", env["presets"])
+    monkeypatch.setattr("skill_ctl.commands.presets.PRESETS_DIR", env["presets"])
+    monkeypatch.setattr("skill_ctl.core.constants.PRESETS_DIR", env["presets"])
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
 
     chosen_skill = {
@@ -1078,13 +1079,13 @@ def test_search_local_alt_p_installs_into_preset(env, monkeypatch):
         search_mod, "pick", lambda rows, header=None, action="apply", query="": [chosen_skill]
     )
     monkeypatch.setattr(
-        "skill_ctl.picker.pick", lambda rows, header=None, action="apply", query="": [chosen_skill]
+        "skill_ctl.ui.picker.pick", lambda rows, header=None, action="apply", query="": [chosen_skill]
     )
     monkeypatch.setattr(
-        "skill_ctl.picker.pick_with_fzf", lambda rows, header=None, query="": ([chosen_skill], True)
+        "skill_ctl.ui.picker.pick_with_fzf", lambda rows, header=None, query="": ([chosen_skill], True)
     )
     monkeypatch.setattr(
-        "skill_ctl.prompts.prompt_preset_or_new",
+        "skill_ctl.ui.prompts.prompt_preset_or_new",
         lambda names, default_p, presets_dir, **kwargs: "target-preset",
     )
 
@@ -1098,15 +1099,15 @@ def test_search_local_alt_p_installs_into_preset(env, monkeypatch):
 
 
 def test_search_local_alt_g_adds_globally(env, monkeypatch):
-    from skill_ctl import search as search_mod
+    from skill_ctl.commands import search as search_mod
 
     global_added = []
     monkeypatch.setattr(
-        "skill_ctl.search.add_installed_to_global", lambda cfg, skill: global_added.append(skill)
+        "skill_ctl.commands.search.add_installed_to_global", lambda cfg, skill: global_added.append(skill)
     )
     monkeypatch.setattr(search_mod, "PRESETS_DIR", env["presets"])
-    monkeypatch.setattr("skill_ctl.presets.PRESETS_DIR", env["presets"])
-    monkeypatch.setattr("skill_ctl.constants.PRESETS_DIR", env["presets"])
+    monkeypatch.setattr("skill_ctl.commands.presets.PRESETS_DIR", env["presets"])
+    monkeypatch.setattr("skill_ctl.core.constants.PRESETS_DIR", env["presets"])
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
 
     chosen_skill = {
@@ -1124,10 +1125,10 @@ def test_search_local_alt_g_adds_globally(env, monkeypatch):
         search_mod, "pick", lambda rows, header=None, action="apply", query="": [chosen_skill]
     )
     monkeypatch.setattr(
-        "skill_ctl.picker.pick", lambda rows, header=None, action="apply", query="": [chosen_skill]
+        "skill_ctl.ui.picker.pick", lambda rows, header=None, action="apply", query="": [chosen_skill]
     )
     monkeypatch.setattr(
-        "skill_ctl.picker.pick_with_fzf", lambda rows, header=None, query="": ([chosen_skill], True)
+        "skill_ctl.ui.picker.pick_with_fzf", lambda rows, header=None, query="": ([chosen_skill], True)
     )
 
     search_mod.search(project=str(env["proj"]))
@@ -1137,13 +1138,13 @@ def test_search_local_alt_g_adds_globally(env, monkeypatch):
 
 
 def test_search_local_alt_x_deletes_skill(env, monkeypatch):
-    from skill_ctl import search as search_mod
+    from skill_ctl.commands import search as search_mod
 
     pushed = []
     monkeypatch.setattr(search_mod, "maybe_auto_push", lambda msg: pushed.append(msg))
     monkeypatch.setattr(search_mod, "PRESETS_DIR", env["presets"])
-    monkeypatch.setattr("skill_ctl.presets.PRESETS_DIR", env["presets"])
-    monkeypatch.setattr("skill_ctl.constants.PRESETS_DIR", env["presets"])
+    monkeypatch.setattr("skill_ctl.commands.presets.PRESETS_DIR", env["presets"])
+    monkeypatch.setattr("skill_ctl.core.constants.PRESETS_DIR", env["presets"])
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr("rich.prompt.Confirm.ask", lambda *args, **kwargs: True)
 
@@ -1165,10 +1166,10 @@ def test_search_local_alt_x_deletes_skill(env, monkeypatch):
         search_mod, "pick", lambda rows, header=None, action="apply", query="": [chosen_skill]
     )
     monkeypatch.setattr(
-        "skill_ctl.picker.pick", lambda rows, header=None, action="apply", query="": [chosen_skill]
+        "skill_ctl.ui.picker.pick", lambda rows, header=None, action="apply", query="": [chosen_skill]
     )
     monkeypatch.setattr(
-        "skill_ctl.picker.pick_with_fzf", lambda rows, header=None, query="": ([chosen_skill], True)
+        "skill_ctl.ui.picker.pick_with_fzf", lambda rows, header=None, query="": ([chosen_skill], True)
     )
 
     search_mod.search(project=str(env["proj"]))
@@ -1178,19 +1179,19 @@ def test_search_local_alt_x_deletes_skill(env, monkeypatch):
 
 
 def test_search_local_alt_a_prompts_destination_and_applies_project(env, monkeypatch):
-    from skill_ctl import search as search_mod
+    from skill_ctl.commands import search as search_mod
 
     applied = []
     monkeypatch.setattr(
-        "skill_ctl.search.apply_picked",
+        "skill_ctl.commands.search.apply_picked",
         lambda chosen, project=None: applied.append((chosen, project)),
     )
     monkeypatch.setattr(
-        "skill_ctl.prompts.prompt_destination", lambda *args, **kwargs: (None, True, False)
+        "skill_ctl.ui.prompts.prompt_destination", lambda *args, **kwargs: (None, True, False)
     )
     monkeypatch.setattr(search_mod, "PRESETS_DIR", env["presets"])
-    monkeypatch.setattr("skill_ctl.presets.PRESETS_DIR", env["presets"])
-    monkeypatch.setattr("skill_ctl.constants.PRESETS_DIR", env["presets"])
+    monkeypatch.setattr("skill_ctl.commands.presets.PRESETS_DIR", env["presets"])
+    monkeypatch.setattr("skill_ctl.core.constants.PRESETS_DIR", env["presets"])
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
 
     chosen_skill = {
@@ -1207,10 +1208,10 @@ def test_search_local_alt_a_prompts_destination_and_applies_project(env, monkeyp
         search_mod, "pick", lambda rows, header=None, action="apply", query="": [chosen_skill]
     )
     monkeypatch.setattr(
-        "skill_ctl.picker.pick", lambda rows, header=None, action="apply", query="": [chosen_skill]
+        "skill_ctl.ui.picker.pick", lambda rows, header=None, action="apply", query="": [chosen_skill]
     )
     monkeypatch.setattr(
-        "skill_ctl.picker.pick_with_fzf", lambda rows, header=None, query="": ([chosen_skill], True)
+        "skill_ctl.ui.picker.pick_with_fzf", lambda rows, header=None, query="": ([chosen_skill], True)
     )
 
     search_mod.search(project=str(env["proj"]))
@@ -1221,15 +1222,15 @@ def test_search_local_alt_a_prompts_destination_and_applies_project(env, monkeyp
 
 
 def test_search_local_alt_a_prompts_destination_and_installs_preset(env, monkeypatch):
-    from skill_ctl import search as search_mod
+    from skill_ctl.commands import search as search_mod
 
     pushed = []
     monkeypatch.setattr(search_mod, "maybe_auto_push", lambda msg: pushed.append(msg))
     monkeypatch.setattr(search_mod, "PRESETS_DIR", env["presets"])
-    monkeypatch.setattr("skill_ctl.presets.PRESETS_DIR", env["presets"])
-    monkeypatch.setattr("skill_ctl.constants.PRESETS_DIR", env["presets"])
+    monkeypatch.setattr("skill_ctl.commands.presets.PRESETS_DIR", env["presets"])
+    monkeypatch.setattr("skill_ctl.core.constants.PRESETS_DIR", env["presets"])
     monkeypatch.setattr(
-        "skill_ctl.prompts.prompt_destination",
+        "skill_ctl.ui.prompts.prompt_destination",
         lambda *args, **kwargs: ("target-preset", False, False),
     )
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
@@ -1248,10 +1249,10 @@ def test_search_local_alt_a_prompts_destination_and_installs_preset(env, monkeyp
         search_mod, "pick", lambda rows, header=None, action="apply", query="": [chosen_skill]
     )
     monkeypatch.setattr(
-        "skill_ctl.picker.pick", lambda rows, header=None, action="apply", query="": [chosen_skill]
+        "skill_ctl.ui.picker.pick", lambda rows, header=None, action="apply", query="": [chosen_skill]
     )
     monkeypatch.setattr(
-        "skill_ctl.picker.pick_with_fzf", lambda rows, header=None, query="": ([chosen_skill], True)
+        "skill_ctl.ui.picker.pick_with_fzf", lambda rows, header=None, query="": ([chosen_skill], True)
     )
 
     search_mod.search(project=str(env["proj"]))
@@ -1263,18 +1264,18 @@ def test_search_local_alt_a_prompts_destination_and_installs_preset(env, monkeyp
 
 
 def test_search_local_alt_a_prompts_destination_and_installs_global(env, monkeypatch):
-    from skill_ctl import search as search_mod
+    from skill_ctl.commands import search as search_mod
 
     global_added = []
     monkeypatch.setattr(
-        "skill_ctl.search.add_installed_to_global", lambda cfg, skill: global_added.append(skill)
+        "skill_ctl.commands.search.add_installed_to_global", lambda cfg, skill: global_added.append(skill)
     )
     monkeypatch.setattr(
-        "skill_ctl.prompts.prompt_destination", lambda *args, **kwargs: (None, False, True)
+        "skill_ctl.ui.prompts.prompt_destination", lambda *args, **kwargs: (None, False, True)
     )
     monkeypatch.setattr(search_mod, "PRESETS_DIR", env["presets"])
-    monkeypatch.setattr("skill_ctl.presets.PRESETS_DIR", env["presets"])
-    monkeypatch.setattr("skill_ctl.constants.PRESETS_DIR", env["presets"])
+    monkeypatch.setattr("skill_ctl.commands.presets.PRESETS_DIR", env["presets"])
+    monkeypatch.setattr("skill_ctl.core.constants.PRESETS_DIR", env["presets"])
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
 
     chosen_skill = {
@@ -1291,10 +1292,10 @@ def test_search_local_alt_a_prompts_destination_and_installs_global(env, monkeyp
         search_mod, "pick", lambda rows, header=None, action="apply", query="": [chosen_skill]
     )
     monkeypatch.setattr(
-        "skill_ctl.picker.pick", lambda rows, header=None, action="apply", query="": [chosen_skill]
+        "skill_ctl.ui.picker.pick", lambda rows, header=None, action="apply", query="": [chosen_skill]
     )
     monkeypatch.setattr(
-        "skill_ctl.picker.pick_with_fzf", lambda rows, header=None, query="": ([chosen_skill], True)
+        "skill_ctl.ui.picker.pick_with_fzf", lambda rows, header=None, query="": ([chosen_skill], True)
     )
 
     search_mod.search(project=str(env["proj"]))
@@ -1304,7 +1305,7 @@ def test_search_local_alt_a_prompts_destination_and_installs_global(env, monkeyp
 
 
 def test_search_remote_alt_a_prompts_destination_and_installs_preset(monkeypatch, tmp_path):
-    from skill_ctl import search as search_mod
+    from skill_ctl.commands import search as search_mod
 
     npx_calls = []
     monkeypatch.setattr(
@@ -1312,7 +1313,7 @@ def test_search_remote_alt_a_prompts_destination_and_installs_preset(monkeypatch
     )
     monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
     monkeypatch.setattr(
-        "skill_ctl.catalog.choose",
+        "skill_ctl.commands.catalog.choose",
         lambda query="", owner=None, remotes=None, **kwargs: [
             {
                 "source": "owner/repo",
@@ -1322,9 +1323,9 @@ def test_search_remote_alt_a_prompts_destination_and_installs_preset(monkeypatch
             },
         ],
     )
-    monkeypatch.setattr("skill_ctl.catalog.inspect", lambda skills: True)
+    monkeypatch.setattr("skill_ctl.commands.catalog.inspect", lambda skills: True)
     monkeypatch.setattr(
-        "skill_ctl.prompts.prompt_destination", lambda *args, **kwargs: ("my-preset", False, False)
+        "skill_ctl.ui.prompts.prompt_destination", lambda *args, **kwargs: ("my-preset", False, False)
     )
 
     presets_dir = tmp_path / "presets"
@@ -1348,38 +1349,38 @@ def test_collect_multiple_presets(env):
 
 
 def test_config_search_limit(monkeypatch):
-    from skill_ctl.config import DEFAULT_SEARCH_LIMIT, load_config
+    from skill_ctl.core.config import DEFAULT_SEARCH_LIMIT, load_config
 
     # Default
-    monkeypatch.setattr("skill_ctl.config.read_config_file", lambda: {})
+    monkeypatch.setattr("skill_ctl.core.config.read_config_file", lambda: {})
     assert load_config()["search_limit"] == DEFAULT_SEARCH_LIMIT == 50
 
     # Custom
-    monkeypatch.setattr("skill_ctl.config.read_config_file", lambda: {"search_limit": 100})
+    monkeypatch.setattr("skill_ctl.core.config.read_config_file", lambda: {"search_limit": 100})
     assert load_config()["search_limit"] == 100
 
     # Alias search_query_limit
-    monkeypatch.setattr("skill_ctl.config.read_config_file", lambda: {"search_query_limit": 75})
+    monkeypatch.setattr("skill_ctl.core.config.read_config_file", lambda: {"search_query_limit": 75})
     assert load_config()["search_limit"] == 75
 
     # Invalid fallback
-    monkeypatch.setattr("skill_ctl.config.read_config_file", lambda: {"search_limit": "invalid"})
+    monkeypatch.setattr("skill_ctl.core.config.read_config_file", lambda: {"search_limit": "invalid"})
     assert load_config()["search_limit"] == 50
 
 
 def test_catalog_get_search_limit(monkeypatch):
-    from skill_ctl.catalog import get_search_limit
+    from skill_ctl.commands.catalog import get_search_limit
 
     # Override takes precedence
     assert get_search_limit(override=120) == 120
 
     # Falls back to config
-    monkeypatch.setattr("skill_ctl.config.read_config_file", lambda: {"search_limit": 80})
+    monkeypatch.setattr("skill_ctl.core.config.read_config_file", lambda: {"search_limit": 80})
     assert get_search_limit() == 80
 
 
 def test_catalog_remote_search_limits(monkeypatch):
-    from skill_ctl import catalog
+    from skill_ctl.commands import catalog
 
     requested_urls = []
 
@@ -1401,7 +1402,7 @@ def test_catalog_remote_search_limits(monkeypatch):
 
 
 def test_search_cli_limit_option(monkeypatch):
-    from skill_ctl import search as search_mod
+    from skill_ctl.commands import search as search_mod
 
     called_kwargs = {}
 
@@ -1409,14 +1410,14 @@ def test_search_cli_limit_option(monkeypatch):
         called_kwargs.update(kwargs)
         return []
 
-    monkeypatch.setattr("skill_ctl.catalog.search", mock_catalog_search)
+    monkeypatch.setattr("skill_ctl.commands.catalog.search", mock_catalog_search)
 
     search_mod.search(query="presenter", remote="skills.sh", limit=99, json_output=True)
     assert called_kwargs.get("limit") == 99
 
 
 def test_catalog_module_invocations(tmp_path):
-    for mod in ("skill_ctl.commands.catalog", "skill_ctl.catalog"):
+    for mod in ("skill_ctl.commands.catalog", "skill_ctl.commands.catalog"):
         res = subprocess.run(
             [sys.executable, "-m", mod, "--rows", "--cache-dir", str(tmp_path), "--query", ""],
             capture_output=True,

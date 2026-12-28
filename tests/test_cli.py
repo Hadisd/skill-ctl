@@ -144,7 +144,7 @@ def test_load_config_creates_nothing(tmp_path):
     home = tmp_path / "home"
     home.mkdir()
     res = subprocess.run(
-        [sys.executable, "-c", "from skill_ctl.config import load_config; load_config()"],
+        [sys.executable, "-c", "from skill_ctl.core.config import load_config; load_config()"],
         env=dict(os.environ, HOME=str(home), USERPROFILE=str(home), PYTHONPATH=str(REPO_ROOT)),
         capture_output=True,
         text=True,
@@ -155,7 +155,7 @@ def test_load_config_creates_nothing(tmp_path):
 
 def test_config_edit_splits_editor_command(monkeypatch, tmp_path):
     """$EDITOR commonly includes a wait flag, e.g. `code --wait`."""
-    from skill_ctl import config_commands
+    from skill_ctl.commands import config_commands
 
     path = tmp_path / "config.yaml"
     calls = []
@@ -170,7 +170,7 @@ def test_config_edit_splits_editor_command(monkeypatch, tmp_path):
 
 
 def test_config_edit_prefers_visual_over_editor(monkeypatch, tmp_path):
-    from skill_ctl import config_commands
+    from skill_ctl.commands import config_commands
 
     path = tmp_path / "config.yaml"
     calls = []
@@ -185,7 +185,7 @@ def test_config_edit_prefers_visual_over_editor(monkeypatch, tmp_path):
 
 
 def test_config_edit_windows_fallback_to_notepad(monkeypatch, tmp_path):
-    from skill_ctl import config_commands
+    from skill_ctl.commands import config_commands
 
     path = tmp_path / "config.yaml"
     calls = []
@@ -207,7 +207,7 @@ def test_config_edit_windows_fallback_to_notepad(monkeypatch, tmp_path):
 
 
 def test_config_edit_windows_preserves_backslashes(monkeypatch, tmp_path):
-    from skill_ctl import config_commands
+    from skill_ctl.commands import config_commands
 
     path = tmp_path / "config.yaml"
     calls = []
@@ -226,7 +226,7 @@ def test_config_edit_windows_preserves_backslashes(monkeypatch, tmp_path):
 def test_config_edit_file_not_found_handled(monkeypatch, tmp_path, capsys):
     import pytest
 
-    from skill_ctl import config_commands
+    from skill_ctl.commands import config_commands
 
     path = tmp_path / "config.yaml"
     monkeypatch.setenv("EDITOR", "nonexistent_editor_binary")
@@ -259,17 +259,17 @@ def test_ensure_config_writes_the_file_and_migrates_once(tmp_path):
         return res
 
     cfg.write_text("default_preset: mine\n", encoding="utf-8")
-    run("from skill_ctl.config import ensure_config; ensure_config()")
+    run("from skill_ctl.core.config import ensure_config; ensure_config()")
     text = cfg.read_text(encoding="utf-8")
     assert "default_preset: mine" in text
     assert "patch_scope_prompt: true" in text
 
-    run("from skill_ctl.config import ensure_config; ensure_config()")
+    run("from skill_ctl.core.config import ensure_config; ensure_config()")
     assert cfg.read_text(encoding="utf-8").count("patch_scope_prompt") == 1
 
     # And the value is what load_config then reports.
     res = run(
-        "from skill_ctl.config import load_config;"
+        "from skill_ctl.core.config import load_config;"
         " print(load_config()['npx']['patch_scope_prompt'])"
     )
     assert res.stdout.strip().endswith("True")
@@ -277,7 +277,7 @@ def test_ensure_config_writes_the_file_and_migrates_once(tmp_path):
 
 def test_scope_patch_can_be_switched_off(tmp_path, monkeypatch):
     """The loader edits upstream source, so it has to be possible to opt out."""
-    from skill_ctl import runner
+    from skill_ctl.core import runner
 
     calls = {}
 
@@ -312,7 +312,7 @@ def test_loader_gives_up_on_a_changed_upstream():
 @pytest.fixture
 def index(tmp_path, monkeypatch):
     """Keep the machine-wide index inside tmp_path, never in the real HOME."""
-    from skill_ctl import registry
+    from skill_ctl.core import registry
 
     monkeypatch.setattr(registry, "APPLIED_FILE", tmp_path / "applied.json")
     return tmp_path / "applied.json"
@@ -320,7 +320,7 @@ def index(tmp_path, monkeypatch):
 
 def test_record_is_the_union_of_every_apply(tmp_path, index):
     """Two applies leave two sets of links, so one entry must name both."""
-    from skill_ctl.registry import presets_for, record_apply
+    from skill_ctl.core.registry import presets_for, record_apply
 
     proj = tmp_path / "proj"
     proj.mkdir()
@@ -340,7 +340,7 @@ def test_record_is_the_union_of_every_apply(tmp_path, index):
 
 def test_a_legacy_record_is_read_and_then_renamed(tmp_path, index):
     """Projects committed a `.skctl`; it keeps working and migrates on the next write."""
-    from skill_ctl.registry import presets_for, record_apply
+    from skill_ctl.core.registry import presets_for, record_apply
 
     proj = tmp_path / "proj"
     proj.mkdir()
@@ -366,7 +366,7 @@ def test_a_legacy_record_is_read_and_then_renamed(tmp_path, index):
 
 
 def test_record_keeps_presets_apart(tmp_path, index):
-    from skill_ctl.registry import forget_apply, presets_for, record_apply
+    from skill_ctl.core.registry import forget_apply, presets_for, record_apply
 
     proj = tmp_path / "proj"
     proj.mkdir()

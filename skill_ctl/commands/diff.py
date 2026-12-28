@@ -9,12 +9,12 @@ from typing import Annotated, Optional
 
 import typer
 
-from skill_ctl.archive import file_digest
 from skill_ctl.commands.preset_paths import preset_path as resolve_preset_path
-from skill_ctl.config import load_config
-from skill_ctl.constants import PRESETS_DIR
-from skill_ctl.registry import presets_for
-from skill_ctl.skillscan import get_preset_skills
+from skill_ctl.core.archive import file_digest
+from skill_ctl.core.config import load_config
+from skill_ctl.core.constants import PRESETS_DIR
+from skill_ctl.core.registry import presets_for
+from skill_ctl.core.skillscan import get_preset_skills
 from skill_ctl.ui import console, print_error, print_header, print_success
 
 
@@ -242,7 +242,7 @@ def diff_cmd(
     ] = False,
 ) -> None:
     """Show differences between project skills and a preset."""
-    from skill_ctl.skills import scan_installed_skills
+    from skill_ctl.core.scanner import scan_installed_skills
 
     target_project = Path(project).expanduser().resolve() if project else Path.cwd()
 

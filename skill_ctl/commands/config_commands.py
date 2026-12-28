@@ -11,15 +11,15 @@ from typing import Annotated, Literal, Optional
 
 import typer
 
-from skill_ctl.config import (
+from skill_ctl.core.config import (
     DEFAULT_CONFIG_YAML,
     ensure_config,
     invalidate_config_cache,
     load_config,
 )
-from skill_ctl.prompts import prompt_theme
-from skill_ctl.theme import THEMES, canonical_theme_name, is_valid_theme
 from skill_ctl.ui import console, print_success, print_warn, set_theme
+from skill_ctl.ui.prompts import prompt_theme
+from skill_ctl.ui.theme import THEMES, canonical_theme_name, is_valid_theme
 
 
 def get_editor_command(path: Path) -> list[str]:

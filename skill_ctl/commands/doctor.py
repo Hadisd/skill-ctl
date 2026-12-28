@@ -6,9 +6,9 @@ from typing import Annotated, Optional
 import typer
 
 from skill_ctl.commands.preset_paths import preset_path
-from skill_ctl.config import all_target_dirs, load_config
-from skill_ctl.linker import prune_empty_dirs, skill_destination_is_safe
-from skill_ctl.registry import (
+from skill_ctl.core.config import all_target_dirs, load_config
+from skill_ctl.core.linker import prune_empty_dirs, skill_destination_is_safe
+from skill_ctl.core.registry import (
     has_recorded_copies,
     load_applied,
     presets_for,

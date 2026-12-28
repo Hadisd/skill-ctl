@@ -95,6 +95,24 @@ def save_applied(projects: dict) -> None:
         warnings.warn(f"Could not update {APPLIED_FILE.name}: {e}", RuntimeWarning)
 
 
+def _recorded_presets(project: Path) -> dict:
+    """The record to change: the project's own file, or the index for the home folder."""
+    if project == Path.home():
+        return load_applied().get(str(project), {})
+    return read_project_file(project)
+
+
+def _save_presets(project: Path, in_project: dict) -> None:
+    """Write a project's record and its entry in the index, or drop both once empty."""
+    write_project_file(project, in_project)
+    projects = load_applied()
+    if in_project:
+        projects[str(project)] = in_project
+    else:
+        projects.pop(str(project), None)
+    save_applied(projects)
+
+
 def recorded_placements(entry: dict, default_targets: Iterable[str] = ()) -> list[str]:
     if "placements" in entry:
         return entry["placements"]
@@ -177,13 +195,9 @@ def _drop_placements(in_project: dict, paths: set[str], keep: Optional[str] = No
 
 def forget_global_placements(paths: set[str]) -> None:
     """Stop treating global skills as a preset's once something else has replaced them."""
-    projects = load_applied()
-    home = str(Path.home())
-    in_home = projects.get(home, {})
+    in_home = _recorded_presets(Path.home())
     _drop_placements(in_home, paths)
-    if not in_home:
-        projects.pop(home, None)
-    save_applied(projects)
+    _save_presets(Path.home(), in_home)
 
 
 def record_apply(
@@ -205,11 +219,7 @@ def record_apply(
     so the newest wins; a project that mixes symlinks and copies from one preset
     needs `unapply --force` to clear the copies.
     """
-    if project == Path.home():
-        projects = load_applied()
-        in_project = projects.get(str(project), {})
-    else:
-        in_project = read_project_file(project)
+    in_project = _recorded_presets(project)
     previous = in_project.get(preset) or {}
     entry = {
         "skills": sorted(set(previous.get("skills", [])) | set(skills)),
@@ -240,29 +250,13 @@ def record_apply(
         _set_digests(entry, recorded_digests(previous))
 
     in_project[preset] = entry
-    write_project_file(project, in_project)
-
-    projects = load_applied()
-    projects[str(project)] = in_project
-    save_applied(projects)
+    _save_presets(project, in_project)
 
 
 def forget_apply(project: Path, preset: str) -> None:
-    if project == Path.home():
-        projects = load_applied()
-        in_project = projects.get(str(project), {})
-        in_project.pop(preset, None)
-    else:
-        in_project = read_project_file(project)
-        in_project.pop(preset, None)
-        write_project_file(project, in_project)
-        projects = load_applied()
-
-    if in_project:
-        projects[str(project)] = in_project
-    else:
-        projects.pop(str(project), None)
-    save_applied(projects)
+    in_project = _recorded_presets(project)
+    in_project.pop(preset, None)
+    _save_presets(project, in_project)
 
 
 def promote_internal_copy(
@@ -272,11 +266,7 @@ def promote_internal_copy(
 
     *digest* is the one recorded for the copy it linked to, so edits made there still show.
     """
-    if project == Path.home():
-        projects = load_applied()
-        in_project = projects.get(str(project), {})
-    else:
-        in_project = read_project_file(project)
+    in_project = _recorded_presets(project)
     entry = in_project.get(preset)
     if not entry:
         return
@@ -290,11 +280,7 @@ def promote_internal_copy(
         else:
             entry.pop("internal_links", None)
     in_project[preset] = entry
-    write_project_file(project, in_project)
-
-    projects = load_applied()
-    projects[str(project)] = in_project
-    save_applied(projects)
+    _save_presets(project, in_project)
 
 
 def keep_only(
@@ -311,11 +297,7 @@ def keep_only(
     must survive that run while naming only what is actually still there.
     *promoted_copies* maps each link that became a copy to the path it took over.
     """
-    if project == Path.home():
-        projects = load_applied()
-        in_project = projects.get(str(project), {})
-    else:
-        in_project = read_project_file(project)
+    in_project = _recorded_presets(project)
     entry = in_project.get(preset)
     if not entry:
         return
@@ -360,14 +342,7 @@ def keep_only(
     else:
         in_project.pop(preset, None)
 
-    write_project_file(project, in_project)
-
-    projects = load_applied()
-    if in_project:
-        projects[str(project)] = in_project
-    else:
-        projects.pop(str(project), None)
-    save_applied(projects)
+    _save_presets(project, in_project)
 
 
 def presets_for(project: Path) -> dict:

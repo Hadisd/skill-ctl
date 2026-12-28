@@ -161,7 +161,7 @@ def test_collect_batches_metadata_writes_before_opening_picker(tmp_path, monkeyp
     assert len(rows) == 3
     assert not picker.METADATA_CACHE_FILE.exists()
     monkeypatch.setattr(picker.shutil, "which", lambda name: None)
-    monkeypatch.setattr("skill_ctl.prompts.prompt_skills", lambda *args, **kwargs: [])
+    monkeypatch.setattr("skill_ctl.ui.prompts.prompt_skills", lambda *args, **kwargs: [])
     assert picker.pick(rows) == []
     assert len(json.loads(picker.METADATA_CACHE_FILE.read_text(encoding="utf-8"))) == 3
 
@@ -350,7 +350,7 @@ def test_picker_optimization_preserves_fzf_extended_matching(query):
 def test_fast_yaml_loaders_preserve_safe_parsing(tmp_path, monkeypatch, use_c_loader):
     import yaml
 
-    from skill_ctl import config
+    from skill_ctl.core import config
     from skill_ctl.ui import picker
 
     if use_c_loader and not hasattr(yaml, "CSafeLoader"):
